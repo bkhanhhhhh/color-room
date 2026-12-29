@@ -105,9 +105,20 @@ public struct ExportSheetView: View {
         isExporting = true
         statusMessage = nil
 
+        let srcURL = originalURL
+        let currentRecipe = recipe
+        let pipe = pipeline
+        let lutsDirectory = lutsDir
+        let sMask = subjectMask
+        let pMask = portraitMask
+        let origName = photo.originalName
+        let selectedFormat = format
+        let selectedQuality = quality
+        let keepEXIF = preserveEXIF
+
         Task.detached(priority: .userInitiated) {
-            guard let fullCI = RAWLoader.loadCIImage(from: originalURL, rawSettings: recipe.raw, maxDimension: nil),
-                  let srcTex = pipeline.makeTexture(from: fullCI) else {
+            guard let fullCI = RAWLoader.loadCIImage(from: srcURL, rawSettings: currentRecipe.raw, maxDimension: nil),
+                  let srcTex = pipe.makeTexture(from: fullCI) else {
                 await MainActor.run {
                     isExporting = false
                     statusMessage = "Không thể đọc ảnh gốc."
@@ -116,27 +127,27 @@ public struct ExportSheetView: View {
             }
 
             let healTex = AIEngine.rasterizeHealMask(
-                strokes: recipe.healStrokes,
+                strokes: currentRecipe.healStrokes,
                 width: srcTex.width,
                 height: srcTex.height,
-                pipeline: pipeline
+                pipeline: pipe
             )
 
-            guard let renderedTex = pipeline.render(
+            guard let renderedTex = pipe.render(
                 sourceTexture: srcTex,
-                recipe: recipe,
-                subjectMaskTexture: subjectMask,
-                portraitMaskTexture: portraitMask,
+                recipe: currentRecipe,
+                subjectMaskTexture: sMask,
+                portraitMaskTexture: pMask,
                 inpaintMaskTexture: healTex,
-                lutsDirectory: lutsDir
+                lutsDirectory: lutsDirectory
             ),
-            let cgImage = pipeline.makeCGImage(from: renderedTex, crop: recipe.crop),
+            let cgImage = pipe.makeCGImage(from: renderedTex, crop: currentRecipe.crop),
             let outData = RAWLoader.exportImage(
                 cgImage: cgImage,
-                originalURL: originalURL,
-                format: format,
-                quality: quality,
-                preserveEXIF: preserveEXIF
+                originalURL: srcURL,
+                format: selectedFormat,
+                quality: selectedQuality,
+                preserveEXIF: keepEXIF
             ) else {
                 await MainActor.run {
                     isExporting = false
@@ -145,9 +156,9 @@ public struct ExportSheetView: View {
                 return
             }
 
-            let baseName = (photo.originalName as NSString).deletingPathExtension
+            let baseName = (origName as NSString).deletingPathExtension
             let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(baseName)_ColorRoom.\(format.fileExtension)")
+                .appendingPathComponent("\(baseName)_ColorRoom.\(selectedFormat.fileExtension)")
             try? outData.write(to: tempURL, options: .atomic)
 
             if saveToPhotos {

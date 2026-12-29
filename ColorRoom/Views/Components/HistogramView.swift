@@ -35,7 +35,7 @@ public struct HistogramView: View {
             path.addLine(to: CGPoint(x: x, y: y))
         }
         path.addLine(to: CGPoint(x: size.width, y: size.height))
-        path.closePath()
+        path.closeSubpath()
         ctx.fill(path, with: .color(color))
     }
 }
