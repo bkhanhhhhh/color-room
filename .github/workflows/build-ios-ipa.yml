@@ -1,0 +1,53 @@
+name: Build iOS Unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build ColorRoom.app (Release, Unsigned for Sideload)
+        run: |
+          xcodebuild \
+            -project ColorRoom.xcodeproj \
+            -scheme ColorRoom \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package Unsigned .ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/ColorRoom.app build/Payload/
+          cd build
+          zip -r -y ColorRoom-iOS-unsigned.ipa Payload
+          ls -lh ColorRoom-iOS-unsigned.ipa
+
+      - name: Upload ColorRoom.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ColorRoom-iOS-IPA
+          path: build/ColorRoom-iOS-unsigned.ipa
+          retention-days: 30

@@ -1,0 +1,70 @@
+name: ColorRoom
+options:
+  bundleIdPrefix: com.colorroom
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_BITCODE: NO
+    MTL_FAST_MATH: YES
+
+targets:
+  ColorRoom:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ColorRoom
+        excludes:
+          - "**/*.md"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.colorroom.app
+        PRODUCT_NAME: ColorRoom
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: ColorRoom/App/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: ColorRoom/Engine/ShaderTypes.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+    info:
+      path: ColorRoom/App/Info.plist
+      properties:
+        CFBundleDisplayName: ColorRoom
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSPhotoLibraryUsageDescription: "ColorRoom cần quyền truy cập Thư viện ảnh để mở ảnh RAW/JPEG và chỉnh màu."
+        NSPhotoLibraryAddUsageDescription: "ColorRoom cần quyền lưu ảnh đã chỉnh màu vào Thư viện ảnh của bạn."
+        NSLocalNetworkUsageDescription: "ColorRoom dùng mạng Wi-Fi nội bộ để đồng bộ ảnh RAW và Preset trực tiếp với máy tính Windows của bạn."
+        NSBonjourServices:
+          - _colorroom._tcp
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: "RAW Image"
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.camera-raw-image
+              - com.adobe.raw-image
+              - public.image
