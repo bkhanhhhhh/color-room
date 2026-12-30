@@ -541,10 +541,22 @@ public struct EditorView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .frame(height: selectedTab == .film ? 196 : 238)
+        .frame(height: inspectorPanelHeight)
         .liquidGlassCard(cornerRadius: 24, fillOpacity: 0.08)
         .padding(.horizontal, 10)
         .animation(LiquidTheme.springFluid, value: selectedTab)
+        .animation(LiquidTheme.springFluid, value: recipe.filmSimulationName != nil)
+    }
+
+    private var inspectorPanelHeight: CGFloat {
+        switch selectedTab {
+        case .film:
+            return recipe.filmSimulationName != nil ? 228 : 172
+        case .erase, .frame:
+            return 192
+        case .edit, .mask, .crop:
+            return 244
+        }
     }
 
     // MARK: - DarkRoom Accordion Edit Panel
