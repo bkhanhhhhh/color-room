@@ -8,6 +8,11 @@ public struct MainTabView: View {
                     Label("Thư viện", systemImage: "photo.stack")
                 }
 
+            VideoStudioTabView()
+                .tabItem {
+                    Label("Video", systemImage: "film.stack")
+                }
+
             CameraView()
                 .tabItem {
                     Label("Máy ảnh", systemImage: "camera.aperture")

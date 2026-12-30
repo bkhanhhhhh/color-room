@@ -21,6 +21,7 @@ public struct SliderRow: View {
     public var onEditingChanged: ((Bool) -> Void)? = nil
 
     @State private var isDragging: Bool = false
+    @State private var dragStartValue: Float = 0
     @State private var crossedZero: Bool = false
 
     public init(
@@ -131,22 +132,22 @@ public struct SliderRow: View {
                     .shadow(color: Color.black.opacity(0.55), radius: 5, x: 0, y: 2)
                     .offset(x: max(0, min(width - (isDragging ? 22 : 17), thumbX - (isDragging ? 11 : 8.5))))
                     .animation(.spring(response: 0.20, dampingFraction: 0.72), value: isDragging)
-                }
-                .frame(height: 24)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { drag in
-                            if !isDragging {
-                                isDragging = true
-                                onEditingChanged?(true)
-                            }
-                            let pct = Float(max(0, min(1, drag.location.x / width)))
-                            var newVal = range.lowerBound + pct * (range.upperBound - range.lowerBound)
+
+                    // ScrollView-safe directional horizontal pan overlay (never hijacks vertical scroll)
+                    HorizontalSliderPanOverlay(
+                        onBegan: {
+                            isDragging = true
+                            dragStartValue = value
+                            onEditingChanged?(true)
+                        },
+                        onChanged: { translationX in
+                            let span = range.upperBound - range.lowerBound
+                            let delta = Float(translationX / width) * span
+                            var newVal = max(range.lowerBound, min(range.upperBound, dragStartValue + delta))
 
                             // Gentle magnetic snap to 0 for bipolar sliders
                             if range.lowerBound < 0 && range.upperBound > 0 {
-                                let snapThreshold = (range.upperBound - range.lowerBound) * 0.018
+                                let snapThreshold = span * 0.018
                                 if abs(newVal) < snapThreshold {
                                     newVal = 0
                                     if !crossedZero {
@@ -158,23 +159,25 @@ public struct SliderRow: View {
                                 }
                             }
                             value = newVal
-                        }
-                        .onEnded { _ in
+                        },
+                        onEnded: {
                             isDragging = false
                             onEditingChanged?(false)
+                        },
+                        onDoubleTap: {
+                            withAnimation(LiquidTheme.springSnappy) {
+                                value = defaultValue
+                            }
+                            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                            onEditingChanged?(false)
                         }
-                )
+                    )
+                }
+                .frame(height: 28)
             }
-            .frame(height: 24)
+            .frame(height: 28)
         }
         .padding(.vertical, 2)
-        .onTapGesture(count: 2) {
-            withAnimation(LiquidTheme.springSnappy) {
-                value = defaultValue
-            }
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            onEditingChanged?(false)
-        }
     }
 
     private var trackBackground: AnyShapeStyle {
@@ -215,6 +218,78 @@ public struct SliderRow: View {
                     endPoint: .trailing
                 )
             )
+        }
+    }
+}
+
+// MARK: - UIKit Directional Horizontal Pan Gesture (100% ScrollView-Safe)
+private struct HorizontalSliderPanOverlay: UIViewRepresentable {
+    let onBegan: () -> Void
+    let onChanged: (CGFloat) -> Void
+    let onEnded: () -> Void
+    let onDoubleTap: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.delegate = context.coordinator
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        view.addGestureRecognizer(pan)
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(doubleTap)
+
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: HorizontalSliderPanOverlay
+
+        init(parent: HorizontalSliderPanOverlay) {
+            self.parent = parent
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let view = pan.view else {
+                return true
+            }
+            let velocity = pan.velocity(in: view)
+            // Only engage slider scrubbing when the user intentionally drags horizontally.
+            // Vertical or steep diagonal drags yield immediately to the parent ScrollView!
+            return abs(velocity.x) > abs(velocity.y) * 1.35
+        }
+
+        @objc func handlePan(_ pan: UIPanGestureRecognizer) {
+            guard let view = pan.view else { return }
+            let translationX = pan.translation(in: view).x
+            switch pan.state {
+            case .began:
+                parent.onBegan()
+                parent.onChanged(translationX)
+            case .changed:
+                parent.onChanged(translationX)
+            case .ended, .cancelled, .failed:
+                parent.onEnded()
+            default:
+                break
+            }
+        }
+
+        @objc func handleDoubleTap() {
+            parent.onDoubleTap()
         }
     }
 }
