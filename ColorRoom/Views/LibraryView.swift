@@ -163,20 +163,19 @@ public struct LibraryView: View {
         VStack(spacing: 16) {
             ZStack {
                 Circle()
-                    .fill(LiquidTheme.crimson.opacity(0.18))
-                    .frame(width: 96, height: 96)
-                    .blur(radius: 16)
-                Image(systemName: "camera.aperture")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [.white, LiquidTheme.crimsonSoft],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                    .fill(LiquidTheme.crimson.opacity(0.24))
+                    .frame(width: 118, height: 118)
+                    .blur(radius: 20)
+                Image("BrandLogo")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 92, height: 92)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(Color.white.opacity(0.28), lineWidth: 1.0)
                     )
-                    .frame(width: 82, height: 82)
-                    .liquidGlassCard(cornerRadius: 24, fillOpacity: 0.12)
+                    .shadow(color: Color.black.opacity(0.55), radius: 14, x: 0, y: 6)
             }
             Text("ColorRoom Film Studio")
                 .font(.title3.bold())
