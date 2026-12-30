@@ -8,11 +8,16 @@ public struct MainTabView: View {
                     Label("Thư viện", systemImage: "photo.stack")
                 }
 
+            CameraView()
+                .tabItem {
+                    Label("Máy ảnh", systemImage: "camera.aperture")
+                }
+
             LANSyncView()
                 .tabItem {
                     Label("Đồng bộ PC", systemImage: "laptopcomputer.and.iphone")
                 }
         }
-        .tint(Color.accentColor)
+        .tint(LiquidTheme.crimson)
     }
 }

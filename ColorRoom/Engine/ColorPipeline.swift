@@ -14,6 +14,7 @@ public final class ColorPipeline {
     private let localMaskPSO: MTLComputePipelineState
     private let portraitRetouchPSO: MTLComputePipelineState
     private let inpaintStepPSO: MTLComputePipelineState
+    private let geometricMaskPSO: MTLComputePipelineState
 
     private var dummy2DTexture: MTLTexture
     private var dummy3DTexture: MTLTexture
@@ -42,7 +43,8 @@ public final class ColorPipeline {
                   let fDenoise = library.makeFunction(name: "aiDenoiseKernel"),
                   let fMask = library.makeFunction(name: "localMaskKernel"),
                   let fPortrait = library.makeFunction(name: "portraitRetouchKernel"),
-                  let fInpaint = library.makeFunction(name: "inpaintStepKernel") else {
+                  let fInpaint = library.makeFunction(name: "inpaintStepKernel"),
+                  let fGeoMask = library.makeFunction(name: "geometricMaskKernel") else {
                 return nil
             }
             self.colorGradingPSO = try dev.makeComputePipelineState(function: fGrade)
@@ -50,6 +52,7 @@ public final class ColorPipeline {
             self.localMaskPSO = try dev.makeComputePipelineState(function: fMask)
             self.portraitRetouchPSO = try dev.makeComputePipelineState(function: fPortrait)
             self.inpaintStepPSO = try dev.makeComputePipelineState(function: fInpaint)
+            self.geometricMaskPSO = try dev.makeComputePipelineState(function: fGeoMask)
         } catch {
             print("ColorPipeline PSO init error: \(error)")
             return nil
@@ -190,6 +193,7 @@ public final class ColorPipeline {
             recipe.colorGrading.midtones.saturation > 0.001 || abs(recipe.colorGrading.midtones.luminance) > 0.001 ||
             recipe.colorGrading.highlights.saturation > 0.001 || abs(recipe.colorGrading.highlights.luminance) > 0.001 ||
             recipe.subjectMask.enabled || recipe.backgroundMask.enabled ||
+            recipe.linearMask.enabled || recipe.radialMask.enabled ||
             recipe.portraitRetouch.hasEffect || !recipe.healStrokes.isEmpty
 
         if !hasColorEdits {
@@ -383,6 +387,62 @@ public final class ColorPipeline {
                 enc.setTexture(sMask, index: 1)
                 enc.setTexture(pong, index: 2)
                 enc.setBytes(&mu, length: MemoryLayout<LocalMaskUniforms>.stride, index: 0)
+                enc.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
+                enc.endEncoding()
+            }
+            swap(&ping, &pong)
+            currentInput = ping
+        }
+
+        // Pass 6: Linear Sky Gradient Mask
+        if recipe.linearMask.enabled {
+            var gu = GeometricMaskUniforms(
+                mode: 0,
+                invertMask: recipe.linearMask.invert ? 1 : 0,
+                paramA: recipe.linearMask.startY,
+                paramB: recipe.linearMask.endY,
+                paramC: 0,
+                paramD: 0,
+                exposure: recipe.linearMask.exposure,
+                contrast: recipe.linearMask.contrast,
+                temperature: recipe.linearMask.temperature,
+                saturation: recipe.linearMask.saturation,
+                pad0: 0,
+                pad1: 0
+            )
+            if let enc = cmdBuf.makeComputeCommandEncoder() {
+                enc.setComputePipelineState(geometricMaskPSO)
+                enc.setTexture(currentInput, index: 0)
+                enc.setTexture(pong, index: 1)
+                enc.setBytes(&gu, length: MemoryLayout<GeometricMaskUniforms>.stride, index: 0)
+                enc.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
+                enc.endEncoding()
+            }
+            swap(&ping, &pong)
+            currentInput = ping
+        }
+
+        // Pass 7: Radial Spotlight Mask
+        if recipe.radialMask.enabled {
+            var gu = GeometricMaskUniforms(
+                mode: 1,
+                invertMask: recipe.radialMask.invert ? 1 : 0,
+                paramA: recipe.radialMask.centerX,
+                paramB: recipe.radialMask.centerY,
+                paramC: recipe.radialMask.radius,
+                paramD: recipe.radialMask.feather,
+                exposure: recipe.radialMask.exposure,
+                contrast: recipe.radialMask.contrast,
+                temperature: recipe.radialMask.temperature,
+                saturation: recipe.radialMask.saturation,
+                pad0: 0,
+                pad1: 0
+            )
+            if let enc = cmdBuf.makeComputeCommandEncoder() {
+                enc.setComputePipelineState(geometricMaskPSO)
+                enc.setTexture(currentInput, index: 0)
+                enc.setTexture(pong, index: 1)
+                enc.setBytes(&gu, length: MemoryLayout<GeometricMaskUniforms>.stride, index: 0)
                 enc.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
                 enc.endEncoding()
             }

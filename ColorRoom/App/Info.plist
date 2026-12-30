@@ -28,6 +28,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ColorRoom dùng mạng Wi-Fi nội bộ để đồng bộ ảnh RAW và Preset trực tiếp với máy tính Windows của bạn.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>ColorRoom cần quyền Camera để chụp ảnh RAW trực tiếp với giả lập màu phim thời gian thực.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ColorRoom cần quyền lưu ảnh đã chỉnh màu vào Thư viện ảnh của bạn.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

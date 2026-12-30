@@ -70,4 +70,20 @@ typedef struct {
     float pad2;
 } DenoiseUniforms;
 
+typedef struct {
+    // 0 = Linear Gradient (top-to-bottom), 1 = Radial Spotlight
+    int32_t mode;
+    int32_t invertMask;
+    float paramA; // Linear: startY | Radial: centerX
+    float paramB; // Linear: endY   | Radial: centerY
+    float paramC; // Linear: unused | Radial: radius
+    float paramD; // Linear: unused | Radial: feather
+    float exposure;
+    float contrast;
+    float temperature;
+    float saturation;
+    float pad0;
+    float pad1;
+} GeometricMaskUniforms;
+
 #endif /* ShaderTypes_h */

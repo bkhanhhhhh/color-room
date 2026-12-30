@@ -264,6 +264,35 @@ public struct LocalMaskAdjustment: Codable, Equatable, Identifiable {
     }
 }
 
+// MARK: - Linear Sky Gradient & Radial Spotlight Masks (Lightroom-style)
+public struct LinearGradientMask: Codable, Equatable {
+    public var enabled: Bool = false
+    public var startY: Float = 0.05      // 0 ... 1 (top of sky)
+    public var endY: Float = 0.48        // 0 ... 1 (horizon feather)
+    public var invert: Bool = false
+    public var exposure: Float = -0.55   // default gentle sky darken
+    public var contrast: Float = 0.12
+    public var temperature: Float = -0.10
+    public var saturation: Float = 0.15
+
+    public init() {}
+}
+
+public struct RadialMask: Codable, Equatable {
+    public var enabled: Bool = false
+    public var centerX: Float = 0.5      // 0 ... 1
+    public var centerY: Float = 0.45     // 0 ... 1
+    public var radius: Float = 0.36      // 0.08 ... 0.90
+    public var feather: Float = 0.45     // 0.05 ... 0.95
+    public var invert: Bool = false      // false = inside spotlight, true = outside darken
+    public var exposure: Float = 0.35
+    public var contrast: Float = 0.08
+    public var temperature: Float = 0.05
+    public var saturation: Float = 0.08
+
+    public init() {}
+}
+
 // MARK: - Object Removal Brush Stroke
 public struct NormalizedPoint: Codable, Equatable {
     public var x: Float
@@ -375,9 +404,11 @@ public struct EditRecipe: Codable, Equatable {
     // RAW Decode
     public var raw = RAWSettings()
 
-    // On-device AI Features
+    // On-device AI & Geometric Masks
     public var subjectMask = LocalMaskAdjustment(kind: .subject, enabled: false)
     public var backgroundMask = LocalMaskAdjustment(kind: .background, enabled: false)
+    public var linearMask = LinearGradientMask()
+    public var radialMask = RadialMask()
     public var portraitRetouch = PortraitRetouchSettings()
     public var healStrokes: [HealStroke] = []
 

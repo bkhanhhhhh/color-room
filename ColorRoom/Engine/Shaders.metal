@@ -420,3 +420,57 @@ kernel void inpaintStepKernel(
 
     outTex.write(float4(acc / max(wAcc, 0.0001), src.a), gid);
 }
+
+// MARK: - 6. Geometric Linear Sky Gradient & Radial Spotlight Mask Kernel
+kernel void geometricMaskKernel(
+    texture2d<float, access::read> inTex [[texture(0)]],
+    texture2d<float, access::write> outTex [[texture(1)]],
+    constant GeometricMaskUniforms &u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint w = outTex.get_width();
+    uint h = outTex.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+
+    float4 src = inTex.read(gid);
+    // Note: Metal texture rendered from CoreImage has y=0 at bottom, y=1 at top
+    float2 uv = (float2(gid) + 0.5) / float2(w, h);
+    float topDownY = 1.0 - uv.y;
+
+    float maskVal = 0.0;
+    if (u.mode == 0) {
+        // Linear Sky Gradient (from topDownY = startY to endY)
+        float lo = min(u.paramA, u.paramB);
+        float hi = max(u.paramA, u.paramB);
+        maskVal = 1.0 - smoothstep(lo, max(lo + 0.005, hi), topDownY);
+    } else {
+        // Radial Spotlight around (centerX, centerY in top-down UI coords)
+        float2 p = float2(uv.x, topDownY);
+        float2 c = float2(u.paramA, u.paramB);
+        float aspect = float(w) / max(1.0, float(h));
+        float2 d = (p - c) * float2(aspect, 1.0);
+        float dist = length(d);
+        float r = max(0.02, u.paramC);
+        float f = max(0.02, u.paramD);
+        maskVal = 1.0 - smoothstep(r * (1.0 - f), r * (1.0 + f), dist);
+    }
+
+    if (u.invertMask != 0) {
+        maskVal = 1.0 - maskVal;
+    }
+    maskVal = clamp(maskVal, 0.0, 1.0);
+    if (maskVal < 0.002) {
+        outTex.write(src, gid);
+        return;
+    }
+
+    float3 rgb = src.rgb;
+    rgb *= exp2(u.exposure);
+    rgb = (rgb - 0.5) * (1.0 + u.contrast * 0.8) + 0.5;
+    float t = u.temperature * 0.30;
+    rgb *= float3(1.0 + t, 1.0, 1.0 - t);
+    float gray = luma709(rgb);
+    rgb = mix(float3(gray), rgb, max(0.0, 1.0 + u.saturation));
+
+    outTex.write(float4(mix(src.rgb, clamp(rgb, 0.0, 1.0), maskVal), src.a), gid);
+}

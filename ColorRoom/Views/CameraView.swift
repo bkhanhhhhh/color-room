@@ -1,0 +1,305 @@
+import SwiftUI
+import AVFoundation
+import UIKit
+
+public struct CameraView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @StateObject private var camera = CameraManager()
+    @State private var showGrid = true
+    @State private var showExposureSlider = false
+    @State private var shutterFlash = false
+    @State private var openCapturedPhoto: PhotoItem? = nil
+
+    private let quickFilms: [String?] = [
+        nil,
+        "Áo Dài Crimson",
+        "Alpine Emerald",
+        "Twilight Bloom",
+        "Kodak Gold 200",
+        "Kodak ColorPlus",
+        "Portra 400",
+        "CineStill 800T",
+        "Classic Chrome",
+        "Classic Neg.",
+        "Positive Film",
+        "Wong Kar-wai 90s",
+        "Leica Monochrom"
+    ]
+
+    public var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if camera.permissionDenied {
+                permissionView
+            } else {
+                // 1. Live Film Metal Viewfinder
+                ZStack {
+                    if let img = camera.previewImage {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .ignoresSafeArea()
+                    } else {
+                        DarkroomAmbientMotionView(intensity: 0.7)
+                        ProgressView("Đang khởi động ColorRoom Camera...")
+                            .tint(LiquidTheme.crimsonSoft)
+                    }
+
+                    if showGrid {
+                        ruleOfThirdsGrid
+                    }
+
+                    if shutterFlash {
+                        Color.white.opacity(0.65).ignoresSafeArea()
+                    }
+                }
+
+                // 2. Floating Liquid Glass HUD
+                VStack {
+                    topCameraBar
+                    Spacer()
+
+                    if showExposureSlider {
+                        SliderRow(
+                            title: "Bù sáng EV",
+                            value: Binding(
+                                get: { camera.exposureBias },
+                                set: { camera.setExposureBias($0) }
+                            ),
+                            range: -2.0...2.0,
+                            defaultValue: 0,
+                            format: "%.1f EV",
+                            displayMultiplier: 1
+                        )
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .liquidGlassCard(cornerRadius: 18, fillOpacity: 0.12)
+                        .padding(.horizontal, 20)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+
+                    // Lens Switcher (0.5x | 1x | 2.5x)
+                    if !camera.useFrontCamera {
+                        HStack(spacing: 6) {
+                            ForEach(CameraLensOption.allCases) { lens in
+                                let active = camera.selectedLens == lens
+                                Button {
+                                    withAnimation(LiquidTheme.springSnappy) {
+                                        camera.switchLens(lens)
+                                    }
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                } label: {
+                                    Text(lens.rawValue)
+                                        .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                                        .foregroundColor(active ? .white : .white.opacity(0.72))
+                                        .frame(width: 42, height: 30)
+                                        .liquidGlassCapsule(highlighted: active)
+                                }
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+
+                    // Live Film Strip Selector
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(quickFilms, id: \.self) { film in
+                                let active = camera.activeFilmName == film
+                                Button {
+                                    withAnimation(LiquidTheme.springSnappy) {
+                                        camera.activeFilmName = film
+                                    }
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                } label: {
+                                    Text(film ?? "Gốc")
+                                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .liquidGlassCapsule(highlighted: active)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                    .padding(.bottom, 14)
+
+                    // Bottom Shutter Control Bar
+                    HStack {
+                        // Last captured photo thumbnail -> tap to edit immediately!
+                        Button {
+                            if let last = camera.lastCapturedPhoto {
+                                openCapturedPhoto = last
+                            }
+                        } label: {
+                            ZStack {
+                                if let last = camera.lastCapturedPhoto, let thumb = store.thumbnails[last.id] {
+                                    Image(uiImage: thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 50, height: 50)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(.ultraThinMaterial)
+                                        .frame(width: 50, height: 50)
+                                        .overlay(
+                                            Image(systemName: "photo")
+                                                .foregroundColor(.white.opacity(0.5))
+                                        )
+                                }
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                            )
+                        }
+
+                        Spacer()
+
+                        // Tactile Leica-inspired Crimson Shutter Button
+                        Button {
+                            withAnimation(.easeOut(duration: 0.08)) { shutterFlash = true }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+                                withAnimation(.easeIn(duration: 0.15)) { shutterFlash = false }
+                            }
+                            camera.capturePhoto()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .stroke(Color.white.opacity(0.9), lineWidth: 3.5)
+                                    .frame(width: 74, height: 74)
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [LiquidTheme.crimsonSoft, LiquidTheme.crimson],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .frame(width: 60, height: 60)
+                                    .scaleEffect(camera.isCapturing ? 0.88 : 1.0)
+                            }
+                        }
+                        .buttonStyle(LiquidPressButtonStyle())
+                        .disabled(camera.isCapturing)
+
+                        Spacer()
+
+                        // Flip Front/Back Camera
+                        Button {
+                            camera.toggleFrontBack()
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 50, height: 50)
+                                .liquidGlassCapsule()
+                        }
+                        .buttonStyle(LiquidPressButtonStyle())
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+        .onAppear {
+            camera.configure(store: store)
+        }
+        .onDisappear {
+            camera.stopSession()
+        }
+        .fullScreenCover(item: $openCapturedPhoto) { item in
+            EditorView(photo: item)
+                .environmentObject(store)
+        }
+    }
+
+    private var topCameraBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                switch camera.flashMode {
+                case .off: camera.flashMode = .auto
+                case .auto: camera.flashMode = .on
+                default: camera.flashMode = .off
+                }
+            } label: {
+                Image(systemName: camera.flashMode == .off ? "bolt.slash" : (camera.flashMode == .auto ? "bolt.badge.a" : "bolt.fill"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(camera.flashMode == .on ? .yellow : .white)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassCapsule()
+            }
+
+            Button {
+                withAnimation(LiquidTheme.springSnappy) {
+                    camera.captureRAW.toggle()
+                }
+            } label: {
+                Text(camera.captureRAW ? (camera.isProRAWSupported ? "ProRAW" : "RAW") : "JPG")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .liquidGlassCapsule(highlighted: camera.captureRAW)
+            }
+
+            Spacer()
+
+            Button {
+                withAnimation(LiquidTheme.springSnappy) { showExposureSlider.toggle() }
+            } label: {
+                Image(systemName: "plusminus.circle")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(showExposureSlider ? LiquidTheme.crimsonSoft : .white)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassCapsule()
+            }
+
+            Button {
+                withAnimation(LiquidTheme.springSnappy) { showGrid.toggle() }
+            } label: {
+                Image(systemName: "grid")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(showGrid ? LiquidTheme.crimsonSoft : .white)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassCapsule()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+    }
+
+    private var ruleOfThirdsGrid: some View {
+        GeometryReader { geo in
+            Path { p in
+                let w = geo.size.width
+                let h = geo.size.height
+                p.move(to: CGPoint(x: w / 3, y: 0)); p.addLine(to: CGPoint(x: w / 3, y: h))
+                p.move(to: CGPoint(x: 2 * w / 3, y: 0)); p.addLine(to: CGPoint(x: 2 * w / 3, y: h))
+                p.move(to: CGPoint(x: 0, y: h / 3)); p.addLine(to: CGPoint(x: w, y: h / 3))
+                p.move(to: CGPoint(x: 0, y: 2 * h / 3)); p.addLine(to: CGPoint(x: w, y: 2 * h / 3))
+            }
+            .stroke(Color.white.opacity(0.22), lineWidth: 0.6)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var permissionView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 42))
+                .foregroundColor(LiquidTheme.crimsonSoft)
+            Text("Chưa cấp quyền Camera")
+                .font(.headline)
+                .foregroundColor(.white)
+            Text("Vào Cài đặt → ColorRoom → bật quyền Camera để chụp ảnh RAW với giả lập màu phim trực tiếp.")
+                .font(.subheadline)
+                .foregroundColor(.white.opacity(0.65))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+        }
+    }
+}

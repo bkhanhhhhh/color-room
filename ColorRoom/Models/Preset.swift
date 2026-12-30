@@ -1,6 +1,7 @@
 import Foundation
 
 public enum FilmBrand: String, CaseIterable, Codable, Identifiable {
+    case artistic = "Nghệ thuật"
     case kodak = "Kodak 35mm"
     case fujifilm = "Fujifilm"
     case sony = "Sony"
@@ -102,6 +103,74 @@ public struct ColorPreset: Codable, Identifiable, Equatable {
 
     // MARK: - Complete Film Simulation Catalog
     public static let builtInPresets: [ColorPreset] = [
+        // ==================== NGHỆ THUẬT (CLONED FILM MASTERPIECES) ====================
+        make("Áo Dài Crimson", .artistic) { r in
+            // Deep velvety crimson reds, porcelain rosy skin, dark emerald foliage, soft matte shadows
+            r.exposure = 0.06; r.contrast = 0.16; r.highlights = -0.22; r.shadows = 0.14; r.blacks = -0.06
+            r.temperature = 0.08; r.tint = 0.05; r.vibrance = 0.14; r.saturation = -0.06
+            r.fade = 0.11; r.grain = 0.18; r.bloom = 0.18; r.halation = 0.14
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: -0.04, saturation: 0.24, luminance: -0.10)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.03, saturation: -0.06, luminance: 0.10)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.22, saturation: -0.30, luminance: -0.22)
+            r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.08, saturation: 0.10, luminance: -0.06)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.48, saturation: 0.14, luminance: -0.02)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.06, saturation: 0.12, luminance: 0.02)
+        },
+        make("Alpine Emerald", .artistic) { r in
+            // Misty slate peaks, deep pine-emerald forest, turquoise-jade water, warm golden autumn pines
+            r.contrast = 0.20; r.highlights = -0.20; r.shadows = -0.12; r.blacks = -0.08
+            r.temperature = -0.06; r.tint = -0.04; r.vibrance = 0.16; r.saturation = -0.12
+            r.clarity = 0.14; r.fade = 0.09; r.grain = 0.16; r.bloom = 0.10
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.18, saturation: 0.10, luminance: -0.20)
+            r.hsl[HSLColorBand.aqua.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.24, luminance: -0.08)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.18, saturation: -0.18, luminance: -0.10)
+            r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.12, saturation: 0.18, luminance: 0.04)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.46, saturation: 0.22, luminance: -0.03)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.11, saturation: 0.14, luminance: 0.01)
+        },
+        make("Twilight Bloom", .artistic) { r in
+            // Deep Prussian-teal twilight sky + glowing amber fairy lights with dreamy Pro-Mist & Halation
+            r.exposure = 0.04; r.contrast = 0.18; r.highlights = -0.12; r.shadows = 0.12
+            r.temperature = 0.10; r.tint = 0.04; r.vibrance = 0.20; r.saturation = 0.04
+            r.fade = 0.08; r.grain = 0.20; r.bloom = 0.44; r.halation = 0.38; r.vignette = -0.20
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.16, saturation: 0.18, luminance: -0.18)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.04, saturation: 0.26, luminance: 0.06)
+            r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.10, saturation: 0.22, luminance: 0.08)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.56, saturation: 0.32, luminance: -0.04)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.09, saturation: 0.30, luminance: 0.04)
+        },
+        make("Ektar 100 Slide", .artistic) { r in
+            // Crisp high-altitude mountain sunlight, deep cobalt sky, vivid vermilion reds, punchy contrast
+            r.contrast = 0.28; r.highlights = -0.08; r.shadows = -0.14; r.whites = 0.10; r.blacks = -0.10
+            r.temperature = 0.04; r.vibrance = 0.28; r.saturation = 0.14; r.clarity = 0.22; r.grain = 0.14
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: 0.04, saturation: 0.26, luminance: -0.06)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.26, luminance: -0.14)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: 0.0, saturation: 0.14, luminance: 0.04)
+        },
+        make("Tokyo Street 400", .artistic) { r in
+            // Sunlit everyday 35mm street film, warm creamy highlights, deep indigo denim, crisp charcoal
+            r.exposure = 0.06; r.contrast = 0.16; r.highlights = -0.18; r.shadows = 0.10
+            r.temperature = 0.16; r.tint = 0.02; r.vibrance = 0.08; r.saturation = -0.10
+            r.fade = 0.09; r.grain = 0.20; r.bloom = 0.12
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.10, saturation: -0.12, luminance: -0.18)
+            r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.12, luminance: 0.06)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.11, saturation: 0.16, luminance: 0.01)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.54, saturation: 0.08, luminance: -0.02)
+        },
+        make("Wong Kar-wai 90s", .artistic) { r in
+            // Iconic Hong Kong 90s cinema: emerald-jade shadows, amber neon midtones, heavy Halation
+            r.contrast = 0.24; r.highlights = -0.14; r.shadows = 0.08; r.temperature = 0.10; r.tint = -0.12
+            r.vibrance = 0.18; r.fade = 0.14; r.grain = 0.28; r.halation = 0.52; r.bloom = 0.36; r.vignette = -0.26
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.42, saturation: 0.34, luminance: -0.04)
+            r.colorGrading.midtones = ColorWheelValue(hue: 0.10, saturation: 0.22, luminance: 0.0)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.06, saturation: 0.24, luminance: 0.02)
+        },
+        make("Leica Monochrom", .artistic) { r in
+            // High-acutance silver-gelatin B&W with rich micro-contrast and luminous skin
+            r.contrast = 0.38; r.highlights = 0.10; r.shadows = -0.16; r.blacks = -0.14
+            r.saturation = -1.0; r.clarity = 0.30; r.grain = 0.18; r.vignette = -0.18
+        },
+
         // ==================== KODAK & 35MM ANALOG ====================
         make("Kodak Gold 200", .kodak) { r in
             r.exposure = 0.12; r.contrast = 0.10; r.highlights = -0.18; r.shadows = 0.16
