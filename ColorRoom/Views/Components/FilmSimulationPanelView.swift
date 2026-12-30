@@ -132,9 +132,10 @@ public struct FilmSimulationPanelView: View {
 
                 Text(title)
                     .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundColor(isSelected ? .white : .white.opacity(0.72))
+                    .foregroundColor(isSelected ? .white : .white.opacity(0.76))
                     .lineLimit(1)
-                    .frame(width: 72)
+                    .minimumScaleFactor(0.82)
+                    .frame(width: 80)
             }
         }
         .buttonStyle(LiquidPressButtonStyle())

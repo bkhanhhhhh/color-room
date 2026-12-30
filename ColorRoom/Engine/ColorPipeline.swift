@@ -28,8 +28,12 @@ public final class ColorPipeline {
         }
         self.device = dev
         self.commandQueue = queue
+        // Use sRGB working space so CIImage <-> MTLTexture <-> Metal shaders
+        // have a 100% exact 1:1 identity round-trip with zero gamma shift.
+        let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         self.ciContext = CIContext(mtlDevice: dev, options: [
-            .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB) as Any,
+            .workingColorSpace: srgbSpace,
+            .outputColorSpace: srgbSpace,
             .cacheIntermediates: false
         ])
 
@@ -148,6 +152,15 @@ public final class ColorPipeline {
         return tex
     }
 
+    private func isIdentityCurve(_ c: ToneCurveSettings) -> Bool {
+        func isLinear(_ pts: [CurvePoint]) -> Bool {
+            pts.count == 2 &&
+            abs(pts[0].x) < 0.001 && abs(pts[0].y) < 0.001 &&
+            abs(pts[1].x - 1) < 0.001 && abs(pts[1].y - 1) < 0.001
+        }
+        return isLinear(c.rgb) && isLinear(c.red) && isLinear(c.green) && isLinear(c.blue)
+    }
+
     // MARK: - Full Render Pass
     public func render(
         sourceTexture: MTLTexture,
@@ -157,6 +170,32 @@ public final class ColorPipeline {
         inpaintMaskTexture: MTLTexture? = nil,
         lutsDirectory: URL
     ) -> MTLTexture? {
+        // Fast exact-identity bypass: when nothing is modified, return sourceTexture untouched
+        let hasColorEdits =
+            recipe.filmSimulationName != nil ||
+            recipe.lutFileName != nil ||
+            abs(recipe.exposure) > 0.0005 || abs(recipe.contrast) > 0.0005 ||
+            abs(recipe.highlights) > 0.0005 || abs(recipe.shadows) > 0.0005 ||
+            abs(recipe.whites) > 0.0005 || abs(recipe.blacks) > 0.0005 ||
+            abs(recipe.temperature) > 0.0005 || abs(recipe.tint) > 0.0005 ||
+            abs(recipe.vibrance) > 0.0005 || abs(recipe.saturation) > 0.0005 ||
+            abs(recipe.clarity) > 0.0005 || recipe.sharpening > 0.0005 ||
+            abs(recipe.dehaze) > 0.0005 || abs(recipe.vignette) > 0.0005 ||
+            recipe.grain > 0.0005 || recipe.fade > 0.0005 ||
+            recipe.halation > 0.0005 || recipe.bloom > 0.0005 ||
+            recipe.aiDenoise > 0.005 ||
+            recipe.hsl.contains(where: { !$0.isIdentity }) ||
+            !isIdentityCurve(recipe.toneCurve) ||
+            recipe.colorGrading.shadows.saturation > 0.001 || abs(recipe.colorGrading.shadows.luminance) > 0.001 ||
+            recipe.colorGrading.midtones.saturation > 0.001 || abs(recipe.colorGrading.midtones.luminance) > 0.001 ||
+            recipe.colorGrading.highlights.saturation > 0.001 || abs(recipe.colorGrading.highlights.luminance) > 0.001 ||
+            recipe.subjectMask.enabled || recipe.backgroundMask.enabled ||
+            recipe.portraitRetouch.hasEffect || !recipe.healStrokes.isEmpty
+
+        if !hasColorEdits {
+            return sourceTexture
+        }
+
         let w = sourceTexture.width
         let h = sourceTexture.height
 
@@ -242,7 +281,10 @@ public final class ColorPipeline {
         }
 
         // Pass 3: Master Color Grading
-        updateCurveTexture(from: effectiveRecipe.toneCurve)
+        let curveActive = !isIdentityCurve(effectiveRecipe.toneCurve)
+        if curveActive {
+            updateCurveTexture(from: effectiveRecipe.toneCurve)
+        }
         let lutTex = loadLUTTexture(fileName: effectiveRecipe.lutFileName, lutsDirectory: lutsDirectory)
 
         var u = ColorGradingUniforms()
@@ -264,7 +306,7 @@ public final class ColorPipeline {
         u.fade = effectiveRecipe.fade
         u.lutIntensity = effectiveRecipe.lutIntensity
         u.hasLUT = lutTex != nil ? 1 : 0
-        u.hasToneCurve = 1
+        u.hasToneCurve = curveActive ? 1 : 0
         u.grainSeed = 1.0
 
         withUnsafeMutablePointer(to: &u.hsl) { tuplePtr in

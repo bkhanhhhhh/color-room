@@ -7,6 +7,7 @@ public struct LibraryView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showFileImporter = false
     @State private var selectedPhoto: PhotoItem? = nil
+    @State private var floatPhase = false
 
     private let columns = [
         GridItem(.adaptive(minimum: 112), spacing: 8)
@@ -15,12 +16,7 @@ public struct LibraryView: View {
     public var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [Color(red: 0.06, green: 0.04, blue: 0.05), LiquidTheme.oledBlack],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
+                DarkroomAmbientMotionView(intensity: store.photos.isEmpty ? 1.15 : 0.65)
 
                 if store.photos.isEmpty {
                     emptyState
@@ -59,19 +55,17 @@ public struct LibraryView: View {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(width: 34, height: 34)
                             .liquidGlassCapsule()
                     }
 
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label("RAW", systemImage: "plus")
-                            .font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "plus")
+                            .font(.system(size: 15, weight: .bold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(width: 34, height: 34)
                             .liquidGlassCapsule(highlighted: true)
                     }
                 }
@@ -154,37 +148,86 @@ public struct LibraryView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.7)
+                .stroke(Color.white.opacity(0.16), lineWidth: 0.7)
         )
-        .shadow(color: Color.black.opacity(0.4), radius: 8, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(0.42), radius: 8, x: 0, y: 4)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 22) {
             ZStack {
                 Circle()
-                    .fill(LiquidTheme.crimson.opacity(0.24))
-                    .frame(width: 118, height: 118)
-                    .blur(radius: 20)
+                    .fill(LiquidTheme.crimson.opacity(0.32))
+                    .frame(width: 136, height: 136)
+                    .blur(radius: 26)
+                    .scaleEffect(floatPhase ? 1.08 : 0.94)
+
                 Image("BrandLogo")
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 92, height: 92)
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .frame(width: 96, height: 96)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(Color.white.opacity(0.28), lineWidth: 1.0)
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.42), .white.opacity(0.08)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.0
+                            )
                     )
-                    .shadow(color: Color.black.opacity(0.55), radius: 14, x: 0, y: 6)
+                    .shadow(color: Color.black.opacity(0.65), radius: 18, x: 0, y: 8)
+                    .offset(y: floatPhase ? -4 : 4)
             }
-            Text("ColorRoom Film Studio")
-                .font(.title3.bold())
-                .foregroundColor(.white)
-            Text("Giả lập màu phim Fujifilm · Sony · Canon · Ricoh · Sigma, giải mã ảnh RAW 16-bit và AI trên iPhone 12 Pro Max.")
-                .font(.subheadline)
-                .foregroundColor(.white.opacity(0.62))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 36)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true)) {
+                    floatPhase = true
+                }
+            }
+
+            VStack(spacing: 6) {
+                Text("ColorRoom")
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundColor(.white)
+
+                Text("Phòng tối phim 35mm & RAW.")
+                    .font(.system(size: 14, weight: .regular))
+                    .tracking(0.3)
+                    .foregroundColor(.white.opacity(0.62))
+            }
+
+            HStack(spacing: 12) {
+                PhotosPicker(
+                    selection: $pickerItems,
+                    maxSelectionCount: 20,
+                    matching: .images
+                ) {
+                    Label("Chọn từ Photos", systemImage: "photo.on.rectangle")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .liquidGlassCapsule(highlighted: true)
+                }
+                .buttonStyle(LiquidPressButtonStyle())
+
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("Mở ảnh RAW", systemImage: "folder")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .liquidGlassCapsule()
+                }
+                .buttonStyle(LiquidPressButtonStyle())
+            }
+            .padding(.top, 4)
         }
+        .padding(.horizontal, 28)
     }
 }
