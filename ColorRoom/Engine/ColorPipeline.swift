@@ -282,6 +282,8 @@ public final class ColorPipeline {
         u.cgMidtones = SIMD4<Float>(mTint.x, mTint.y, mTint.z, effectiveRecipe.colorGrading.midtones.luminance)
         u.cgHighlights = SIMD4<Float>(hTint.x, hTint.y, hTint.z, effectiveRecipe.colorGrading.highlights.luminance)
         u.cgBalance = effectiveRecipe.colorGrading.balance
+        u.halation = effectiveRecipe.halation
+        u.bloom = effectiveRecipe.bloom
 
         if let enc = cmdBuf.makeComputeCommandEncoder() {
             enc.setComputePipelineState(colorGradingPSO)

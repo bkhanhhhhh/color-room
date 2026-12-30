@@ -1,6 +1,7 @@
 import Foundation
 
 public enum FilmBrand: String, CaseIterable, Codable, Identifiable {
+    case kodak = "Kodak 35mm"
     case fujifilm = "Fujifilm"
     case sony = "Sony"
     case canon = "Canon"
@@ -60,6 +61,8 @@ public struct ColorPreset: Codable, Identifiable, Equatable {
         out.vignette = clamp(out.vignette + film.vignette * t, -1, 1)
         out.grain = clamp(out.grain + film.grain * t, 0, 1)
         out.fade = clamp(out.fade + film.fade * t, 0, 1)
+        out.halation = clamp(out.halation + film.halation * t, 0, 1)
+        out.bloom = clamp(out.bloom + film.bloom * t, 0, 1)
 
         for i in 0..<min(out.hsl.count, film.hsl.count) {
             out.hsl[i].hue = clamp(out.hsl[i].hue + film.hsl[i].hue * t, -1, 1)
@@ -99,6 +102,59 @@ public struct ColorPreset: Codable, Identifiable, Equatable {
 
     // MARK: - Complete Film Simulation Catalog
     public static let builtInPresets: [ColorPreset] = [
+        // ==================== KODAK & 35MM ANALOG ====================
+        make("Kodak Gold 200", .kodak) { r in
+            r.exposure = 0.12; r.contrast = 0.10; r.highlights = -0.18; r.shadows = 0.16
+            r.temperature = 0.24; r.tint = 0.03; r.vibrance = 0.18; r.saturation = 0.04
+            r.fade = 0.09; r.grain = 0.20; r.bloom = 0.16; r.halation = 0.10
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.16, saturation: 0.14, luminance: 0.04)
+            r.hsl[HSLColorBand.aqua.rawValue] = HSLAdjustment(hue: -0.08, saturation: 0.16, luminance: 0.02)
+            r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.08, saturation: 0.18, luminance: 0.06)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.11, saturation: 0.24, luminance: 0.02)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.50, saturation: 0.10, luminance: 0.02)
+        },
+        make("Kodak ColorPlus", .kodak) { r in
+            r.exposure = 0.08; r.contrast = 0.18; r.highlights = -0.14; r.shadows = 0.06; r.blacks = -0.06
+            r.temperature = 0.28; r.tint = 0.06; r.vibrance = 0.14; r.saturation = -0.04
+            r.fade = 0.11; r.grain = 0.24; r.halation = 0.12; r.bloom = 0.12
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.05, saturation: 0.16, luminance: 0.06)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.12, saturation: -0.18, luminance: -0.10)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.10, saturation: -0.08, luminance: -0.06)
+            r.colorGrading.midtones = ColorWheelValue(hue: 0.09, saturation: 0.20, luminance: 0.0)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.44, saturation: 0.12, luminance: -0.02)
+        },
+        make("Portra 400", .kodak) { r in
+            r.exposure = 0.14; r.contrast = -0.06; r.highlights = -0.24; r.shadows = 0.22
+            r.temperature = 0.14; r.tint = 0.06; r.vibrance = 0.12; r.saturation = -0.06
+            r.fade = 0.12; r.grain = 0.16; r.bloom = 0.14
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: 0.0, saturation: -0.06, luminance: 0.10)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.08, saturation: -0.16, luminance: -0.04)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.54, saturation: 0.10, luminance: 0.03)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.10, saturation: 0.16, luminance: 0.0)
+        },
+        make("Portra 800", .kodak) { r in
+            r.exposure = 0.10; r.contrast = 0.12; r.highlights = -0.18; r.shadows = 0.18
+            r.temperature = 0.20; r.tint = 0.06; r.vibrance = 0.22; r.saturation = 0.08
+            r.fade = 0.08; r.grain = 0.26; r.bloom = 0.22; r.halation = 0.16
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.09, saturation: 0.22, luminance: 0.02)
+        },
+        make("Ultramax 400", .kodak) { r in
+            r.contrast = 0.22; r.highlights = -0.10; r.shadows = 0.08; r.temperature = 0.12
+            r.vibrance = 0.24; r.saturation = 0.12; r.grain = 0.26; r.fade = 0.06
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.22, luminance: -0.08)
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: 0.04, saturation: 0.20, luminance: -0.04)
+        },
+        make("CineStill 800T", .kodak) { r in
+            r.contrast = 0.22; r.highlights = 0.08; r.shadows = 0.14; r.temperature = -0.26; r.tint = 0.06
+            r.vibrance = 0.18; r.grain = 0.26; r.vignette = -0.20; r.halation = 0.62; r.bloom = 0.34
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.52, saturation: 0.30, luminance: -0.04)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.05, saturation: 0.24, luminance: 0.04)
+        },
+        make("Ilford HP5", .kodak) { r in
+            r.contrast = 0.28; r.highlights = 0.06; r.shadows = -0.08; r.blacks = -0.12
+            r.saturation = -1.0; r.clarity = 0.20; r.grain = 0.32; r.fade = 0.10
+        },
+
         // ==================== FUJIFILM ====================
         make("Classic Chrome", .fujifilm) { r in
             r.contrast = 0.20; r.highlights = -0.22; r.shadows = -0.14; r.blacks = -0.06

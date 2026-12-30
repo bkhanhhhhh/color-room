@@ -197,6 +197,35 @@ kernel void colorGradingKernel(
         rgb *= clamp(1.0 + u.vignette * 0.85 * vig, 0.0, 2.0);
     }
 
+    // 14b. Analog Film Halation (red-orange highlight scatter) & Pro-Mist Bloom
+    if (u.halation > 0.005 || u.bloom > 0.005) {
+        float3 haloAcc = float3(0.0);
+        float haloW = 0.0;
+        const int stepPx = 3;
+        for (int dy = -2; dy <= 2; dy++) {
+            int ny = clamp(int(gid.y) + dy * stepPx, 0, int(h) - 1);
+            for (int dx = -2; dx <= 2; dx++) {
+                int nx = clamp(int(gid.x) + dx * stepPx, 0, int(w) - 1);
+                float3 sRGB = inTex.read(uint2(nx, ny)).rgb;
+                float sLum = luma709(sRGB);
+                float bright = smoothstep(0.68, 1.0, sLum);
+                float distW = exp(-float(dx * dx + dy * dy) * 0.28);
+                haloAcc += sRGB * bright * distW;
+                haloW += distW;
+            }
+        }
+        float3 glow = haloAcc / max(haloW, 0.0001);
+        if (u.halation > 0.005) {
+            // Signature 35mm red-orange emulsion scatter
+            float3 redHalo = float3(glow.r * 1.45, glow.g * 0.36, glow.b * 0.08);
+            rgb += redHalo * u.halation * 0.72;
+        }
+        if (u.bloom > 0.005) {
+            // Black Pro-Mist dreamy highlight diffusion
+            rgb += glow * u.bloom * 0.55;
+        }
+    }
+
     // 15. Film Grain
     if (u.grain > 0.001) {
         float2 p = float2(gid) + float2(u.grainSeed * 137.0, u.grainSeed * 293.0);

@@ -8,6 +8,7 @@ public final class LibraryStore: ObservableObject {
     @Published public var customPresets: [ColorPreset] = []
     @Published public var availableLUTs: [String] = []
     @Published public var thumbnails: [UUID: UIImage] = [:]
+    @Published public var copiedRecipe: EditRecipe? = nil
 
     public let rootDir: URL
     public let photosDir: URL

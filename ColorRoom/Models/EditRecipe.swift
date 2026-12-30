@@ -300,9 +300,12 @@ public struct RAWSettings: Codable, Equatable {
 // MARK: - Film Frame / Border ("Khung ảnh")
 public enum FrameStyle: String, CaseIterable, Codable, Identifiable {
     case none = "Không"
-    case whiteBorder = "Viền trắng"
-    case blackBorder = "Viền đen"
+    case thinWhite = "Viền trắng mảnh"
+    case creamPaper = "Giấy Film kem"
+    case minimalEXIF = "Viền mảnh + EXIF"
     case polaroidEXIF = "Polaroid EXIF"
+    case film35mm = "Cuộn phim 35mm"
+    case blackBorder = "Viền đen"
     case cinemaLetterbox = "Cinema 2.39"
 
     public var id: String { rawValue }
@@ -310,8 +313,9 @@ public enum FrameStyle: String, CaseIterable, Codable, Identifiable {
 
 public struct FrameSettings: Codable, Equatable {
     public var style: FrameStyle = .none
-    public var borderThickness: Float = 0.05 // 0.01 ... 0.14
+    public var borderThickness: Float = 0.032 // 0.008 ... 0.12 (slender default!)
     public var showEXIFCaption: Bool = true
+    public var showDateStamp: Bool = false    // Analog '26 12 30 glowing orange date stamp
 
     public init() {}
 }
@@ -354,10 +358,12 @@ public struct EditRecipe: Codable, Equatable {
     public var dehaze: Float = 0          // -1.0 ... +1.0
     public var aiDenoise: Float = 0       // 0.0 ... 1.0
 
-    // Effects
+    // Effects & Optical Film
     public var vignette: Float = 0        // -1.0 ... +1.0
     public var grain: Float = 0           // 0.0 ... 1.0
     public var fade: Float = 0            // 0.0 ... 1.0
+    public var halation: Float = 0        // 0.0 ... 1.0 (35mm red highlight scatter)
+    public var bloom: Float = 0           // 0.0 ... 1.0 (Black Pro-Mist highlight glow)
 
     // 3D LUT
     public var lutFileName: String? = nil

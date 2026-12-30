@@ -60,12 +60,15 @@ public struct EditorView: View {
     @Namespace private var tabNamespace
 
     @State private var showHistogram: Bool = false
-    @State private var showBefore: Bool = false
+    @State private var isHoldingBefore: Bool = false
+    @State private var isSplitCompare: Bool = false
+    @State private var splitPosition: CGFloat = 0.5
     @State private var showEXIFSheet: Bool = false
     @State private var showExportSheet: Bool = false
     @State private var showSavePresetAlert: Bool = false
     @State private var newPresetName: String = ""
     @State private var showLUTImporter: Bool = false
+    @State private var toastMessage: String? = nil
 
     // Render state
     @State private var pipeline: ColorPipeline? = ColorPipeline()
@@ -208,12 +211,20 @@ public struct EditorView: View {
                 .disabled(redoStack.isEmpty)
 
                 Button {
-                    withAnimation(LiquidTheme.springSnappy) { showBefore.toggle() }
+                    withAnimation(LiquidTheme.springSnappy) { isSplitCompare.toggle() }
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 } label: {
                     Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(showBefore ? LiquidTheme.crimsonSoft : .white)
+                        .foregroundColor(isSplitCompare ? LiquidTheme.crimsonSoft : .white)
+                }
+
+                Button {
+                    applyAutoTone()
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white)
                 }
 
                 Button {
@@ -224,19 +235,43 @@ public struct EditorView: View {
                         .foregroundColor(showHistogram ? LiquidTheme.crimsonSoft : .white)
                 }
 
-                Button { showEXIFSheet = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.white)
-                }
+                Menu {
+                    Button {
+                        store.copiedRecipe = recipe
+                        showToast("Đã sao chép công thức màu")
+                    } label: {
+                        Label("Sao chép công thức màu", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        if let copied = store.copiedRecipe {
+                            pushUndo()
+                            let keepCrop = recipe.crop
+                            recipe = copied
+                            recipe.crop = keepCrop
+                            showToast("Đã dán công thức màu")
+                        }
+                    } label: {
+                        Label("Dán công thức màu", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(store.copiedRecipe == nil)
 
-                Button {
-                    pushUndo()
-                    withAnimation(LiquidTheme.springSnappy) { recipe.reset() }
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    Button { showSavePresetAlert = true } label: {
+                        Label("Lưu thành Preset của tôi", systemImage: "star.circle")
+                    }
+                    Button { showEXIFSheet = true } label: {
+                        Label("Thông số Camera & EXIF", systemImage: "info.circle")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        pushUndo()
+                        withAnimation(LiquidTheme.springSnappy) { recipe.reset() }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    } label: {
+                        Label("Đặt lại ảnh gốc", systemImage: "arrow.counterclockwise")
+                    }
                 } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 14, weight: .medium))
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 14.5, weight: .medium))
                         .foregroundColor(.white)
                 }
             }
@@ -267,17 +302,67 @@ public struct EditorView: View {
             ZStack {
                 Color.clear
 
-                if let displayImg = (showBefore ? originalPreviewImage : renderedImage) ?? originalPreviewImage {
+                if let afterImg = renderedImage ?? originalPreviewImage {
+                    let displayImg = isHoldingBefore ? (originalPreviewImage ?? afterImg) : afterImg
                     let imgAspect = displayImg.size.width / max(1, displayImg.size.height)
                     let fitSize = aspectFitSize(aspect: imgAspect, in: geo.size)
 
                     ZStack {
-                        Image(uiImage: displayImg)
-                            .resizable()
-                            .scaledToFit()
+                        if isSplitCompare, let beforeImg = originalPreviewImage, !isHoldingBefore {
+                            // Interactive Split Before / After Curtain
+                            ZStack {
+                                Image(uiImage: afterImg)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: fitSize.width, height: fitSize.height)
+
+                                Image(uiImage: beforeImg)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: fitSize.width, height: fitSize.height)
+                                    .mask(
+                                        HStack(spacing: 0) {
+                                            Rectangle().frame(width: max(0, fitSize.width * splitPosition))
+                                            Spacer(minLength: 0)
+                                        }
+                                    )
+
+                                // Glowing Liquid Glass divider line + handle
+                                let xPos = fitSize.width * splitPosition
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.92))
+                                    .frame(width: 1.6, height: fitSize.height)
+                                    .shadow(color: .black.opacity(0.6), radius: 4)
+                                    .position(x: xPos, y: fitSize.height / 2)
+
+                                Circle()
+                                    .fill(.ultraThinMaterial)
+                                    .frame(width: 30, height: 30)
+                                    .overlay(
+                                        Image(systemName: "chevron.left.chevron.right")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                    )
+                                    .overlay(Circle().stroke(Color.white.opacity(0.75), lineWidth: 1.2))
+                                    .shadow(color: .black.opacity(0.55), radius: 6)
+                                    .position(x: xPos, y: fitSize.height / 2)
+                            }
                             .frame(width: fitSize.width, height: fitSize.height)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: Color.black.opacity(0.65), radius: 18, x: 0, y: 10)
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { v in
+                                        splitPosition = max(0.05, min(0.95, v.location.x / max(1, fitSize.width)))
+                                    }
+                            )
+                        } else {
+                            Image(uiImage: displayImg)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: fitSize.width, height: fitSize.height)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .shadow(color: Color.black.opacity(0.65), radius: 18, x: 0, y: 10)
+                        }
 
                         if isBrushRemovalActive && !activeStrokePoints.isEmpty {
                             Path { path in
@@ -320,6 +405,17 @@ public struct EditorView: View {
                                 activeStrokePoints = []
                             }
                     )
+                    .onLongPressGesture(minimumDuration: 0.14, maximumDistance: 24, pressing: { pressing in
+                        guard !isBrushRemovalActive && !isSplitCompare else { return }
+                        if pressing != isHoldingBefore {
+                            if pressing {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            withAnimation(.easeInOut(duration: 0.12)) {
+                                isHoldingBefore = pressing
+                            }
+                        }
+                    }, perform: {})
                     .onTapGesture(count: 2) {
                         withAnimation(LiquidTheme.springSnappy) {
                             zoomScale = 1.0
@@ -343,8 +439,16 @@ public struct EditorView: View {
                                 .transition(.scale(scale: 0.9).combined(with: .opacity))
                         }
                         Spacer()
-                        if showBefore {
-                            Text("ẢNH GỐC")
+                        if isHoldingBefore {
+                            Text("TRƯỚC (GIỮ)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .liquidGlassCapsule(highlighted: true)
+                                .transition(.opacity)
+                        } else if isSplitCompare {
+                            Text("TRƯỚC  |  SAU")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 10)
@@ -364,6 +468,17 @@ public struct EditorView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 4)
                     Spacer()
+
+                    if let msg = toastMessage {
+                        Text(msg)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .liquidGlassCapsule(highlighted: true)
+                            .padding(.bottom, 10)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             }
         }
@@ -487,13 +602,16 @@ public struct EditorView: View {
                 HSLPanelView(hsl: $recipe.hsl)
 
             case .detail:
+                SliderRow(title: "Quầng đỏ phim (Halation)", value: $recipe.halation, range: 0...1, trackStyle: .intensity, onEditingChanged: trackUndo)
+                SliderRow(title: "Hào quang mềm (Pro-Mist Bloom)", value: $recipe.bloom, range: 0...1, trackStyle: .intensity, onEditingChanged: trackUndo)
+                SliderRow(title: "Hạt phim (Grain)", value: $recipe.grain, range: 0...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Mờ đen (Fade)", value: $recipe.fade, range: 0...1, onEditingChanged: trackUndo)
+                Divider().background(Color.white.opacity(0.14))
                 SliderRow(title: "Độ nổi khối (Clarity)", value: $recipe.clarity, range: -1...1, onEditingChanged: trackUndo)
                 SliderRow(title: "Độ nét (Sharpen)", value: $recipe.sharpening, range: 0...1, onEditingChanged: trackUndo)
                 SliderRow(title: "Khử mù (Dehaze)", value: $recipe.dehaze, range: -1...1, onEditingChanged: trackUndo)
                 SliderRow(title: "AI Khử nhiễu", value: $recipe.aiDenoise, range: 0...1, onEditingChanged: trackUndo)
                 SliderRow(title: "Tối góc (Vignette)", value: $recipe.vignette, range: -1...1, onEditingChanged: trackUndo)
-                SliderRow(title: "Hạt phim (Grain)", value: $recipe.grain, range: 0...1, onEditingChanged: trackUndo)
-                SliderRow(title: "Mờ đen (Fade)", value: $recipe.fade, range: 0...1, onEditingChanged: trackUndo)
             }
         }
     }
@@ -721,6 +839,47 @@ public struct EditorView: View {
                 self.isComputingAI = false
                 if mask != nil { self.recipe.portraitRetouch.enabled = true }
                 self.renderPreview()
+            }
+        }
+    }
+
+    // MARK: - Auto Tone & Toast Helpers
+    private func applyAutoTone() {
+        let luma = histogram.luma
+        guard !luma.isEmpty else { return }
+        pushUndo()
+
+        // Compute weighted mean luminance [0...1]
+        var sumW: Float = 0
+        var sumV: Float = 0
+        for (i, v) in luma.enumerated() {
+            let binCenter = Float(i) / Float(max(1, luma.count - 1))
+            sumV += binCenter * v
+            sumW += v
+        }
+        let meanLum = sumW > 0 ? (sumV / sumW) : 0.5
+        let targetLum: Float = 0.48
+        let evDelta = max(-0.85, min(0.85, (targetLum - meanLum) * 2.1))
+
+        withAnimation(LiquidTheme.springSnappy) {
+            recipe.exposure = evDelta
+            recipe.contrast = 0.12
+            recipe.highlights = -0.18
+            recipe.shadows = 0.22
+            recipe.vibrance = 0.14
+            recipe.clarity = 0.08
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        showToast("Đã cân bằng sáng thông minh")
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(LiquidTheme.springSnappy) {
+            toastMessage = text
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            withAnimation(LiquidTheme.springSnappy) {
+                if toastMessage == text { toastMessage = nil }
             }
         }
     }

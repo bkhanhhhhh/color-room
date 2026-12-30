@@ -40,8 +40,8 @@ typedef struct {
     simd_float4 cgMidtones;
     simd_float4 cgHighlights;
     float cgBalance;
-    float pad0;
-    float pad1;
+    float halation;
+    float bloom;
     float pad2;
 } ColorGradingUniforms;
 

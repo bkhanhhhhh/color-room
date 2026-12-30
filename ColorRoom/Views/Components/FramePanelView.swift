@@ -5,7 +5,7 @@ public struct FramePanelView: View {
     @Binding public var frame: FrameSettings
 
     public var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(FrameStyle.allCases) { style in
@@ -28,29 +28,38 @@ public struct FramePanelView: View {
                 }
             }
 
-            if frame.style != .none {
+            if frame.style != .none && frame.style != .film35mm {
                 SliderRow(
-                    title: "Độ dày khung",
+                    title: "Độ dày viền",
                     value: $frame.borderThickness,
-                    range: 0.01...0.14,
-                    defaultValue: 0.05,
-                    format: "%.0f%%",
+                    range: 0.008...0.12,
+                    defaultValue: 0.032,
+                    format: "%.1f%%",
                     displayMultiplier: 100,
                     trackStyle: .intensity
                 )
+            }
 
+            if frame.style == .minimalEXIF || frame.style == .polaroidEXIF || frame.style == .blackBorder || frame.style == .cinemaLetterbox {
                 Toggle(isOn: $frame.showEXIFCaption) {
-                    Text("Hiện thông số Camera & EXIF dưới khung")
+                    Text("Hiện tên máy ảnh & EXIF dưới khung")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(.white.opacity(0.88))
                 }
                 .tint(LiquidTheme.crimson)
-            } else {
-                Text("Thêm khung ảnh trắng, khung Polaroid kèm thông số máy ảnh (EXIF) hoặc tỷ lệ điện ảnh 2.39:1.")
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            Toggle(isOn: $frame.showDateStamp) {
+                HStack(spacing: 6) {
+                    Text("In ngày chụp Film")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.88))
+                    Text("'26 12 30")
+                        .font(.system(size: 10.5, weight: .bold).monospaced())
+                        .foregroundColor(Color(red: 1.0, green: 0.48, blue: 0.20))
+                }
+            }
+            .tint(LiquidTheme.crimson)
         }
     }
 }

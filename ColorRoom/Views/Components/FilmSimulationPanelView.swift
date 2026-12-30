@@ -11,7 +11,7 @@ public struct FilmSimulationPanelView: View {
     public let onImportLUT: () -> Void
     public let onSelectCustomPreset: (ColorPreset) -> Void
 
-    @State private var selectedBrand: FilmBrand = .fujifilm
+    @State private var selectedBrand: FilmBrand = .kodak
     @Namespace private var brandNS
 
     public var body: some View {
