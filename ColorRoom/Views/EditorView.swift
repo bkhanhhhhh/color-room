@@ -4,30 +4,44 @@ import UIKit
 import Metal
 import CoreImage
 
-public enum EditorTool: String, CaseIterable, Identifiable {
+public enum EditorTab: String, CaseIterable, Identifiable {
+    case film = "Giả lập màu"
+    case edit = "Chỉnh sửa"
+    case mask = "Theo vùng"
+    case erase = "Tẩy xóa"
+    case crop = "Cắt xoay"
+    case frame = "Khung ảnh"
+
+    public var id: String { rawValue }
+
+    public var icon: String {
+        switch self {
+        case .film: return "camera.filters"
+        case .edit: return "slider.horizontal.3"
+        case .mask: return "circle.dashed.inset.filled"
+        case .erase: return "eraser.line.dashed"
+        case .crop: return "crop.rotate"
+        case .frame: return "photo.artframe"
+        }
+    }
+}
+
+public enum EditAccordionSection: String, CaseIterable, Identifiable {
     case light = "Ánh sáng"
+    case curve = "Đường cong"
     case color = "Màu sắc"
-    case hsl = "HSL"
-    case curve = "Curve"
-    case grade = "Color Wheel"
-    case detail = "Chi tiết"
-    case presets = "Preset/LUT"
-    case ai = "AI & Mask"
-    case crop = "Cắt/Xoay"
+    case grading = "Phân màu & HSL"
+    case detail = "Chi tiết & Hiệu ứng"
 
     public var id: String { rawValue }
 
     public var icon: String {
         switch self {
         case .light: return "sun.max"
-        case .color: return "paintpalette"
-        case .hsl: return "circle.hexagongrid"
         case .curve: return "waveform.path.ecg"
-        case .grade: return "circle.lefthalf.filled"
-        case .detail: return "triangle"
-        case .presets: return "camera.filters"
-        case .ai: return "sparkles"
-        case .crop: return "crop.rotate"
+        case .color: return "thermometer.medium"
+        case .grading: return "circle.lefthalf.filled"
+        case .detail: return "sparkles"
         }
     }
 }
@@ -41,8 +55,11 @@ public struct EditorView: View {
     @State private var undoStack: [EditRecipe] = []
     @State private var redoStack: [EditRecipe] = []
 
-    @State private var selectedTool: EditorTool = .light
-    @State private var showHistogram: Bool = true
+    @State private var selectedTab: EditorTab = .film
+    @State private var expandedSection: EditAccordionSection = .light
+    @Namespace private var tabNamespace
+
+    @State private var showHistogram: Bool = false
     @State private var showBefore: Bool = false
     @State private var showEXIFSheet: Bool = false
     @State private var showExportSheet: Bool = false
@@ -58,13 +75,16 @@ public struct EditorView: View {
     @State private var renderedImage: UIImage? = nil
     @State private var histogram: HistogramData = .empty
 
+    // Live Film Simulation Thumbnails
+    @State private var originalThumb: UIImage? = nil
+    @State private var filmThumbnails: [String: UIImage] = [:]
+
     // AI masks
     @State private var subjectMaskTexture: MTLTexture? = nil
     @State private var portraitMaskTexture: MTLTexture? = nil
     @State private var isComputingAI: Bool = false
 
     // Object Removal Brush
-    @State private var isBrushRemovalActive: Bool = false
     @State private var brushRadius: Float = 0.035
     @State private var activeStrokePoints: [NormalizedPoint] = []
 
@@ -77,16 +97,21 @@ public struct EditorView: View {
         self._recipe = State(initialValue: photo.recipe)
     }
 
+    private var isBrushRemovalActive: Bool {
+        selectedTab == .erase
+    }
+
     public var body: some View {
         ZStack {
-            Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea()
+            LiquidTheme.oledBlack.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                topBar
+            VStack(spacing: 8) {
+                liquidTopBar
                 canvasArea
-                toolInspectorPanel
-                bottomToolRail
+                liquidInspectorCard
+                liquidBottomDock
             }
+            .padding(.bottom, 4)
         }
         .navigationBarHidden(true)
         .onAppear {
@@ -116,7 +141,7 @@ public struct EditorView: View {
             exifSheet
         }
         .alert("Lưu Preset mới", isPresented: $showSavePresetAlert) {
-            TextField("Tên preset (vd: Film Sài Gòn)", text: $newPresetName)
+            TextField("Tên preset (vd: Fuji Đà Lạt)", text: $newPresetName)
             Button("Hủy", role: .cancel) { newPresetName = "" }
             Button("Lưu") {
                 let clean = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,81 +165,107 @@ public struct EditorView: View {
         }
     }
 
-    // MARK: - Top Bar
-    private var topBar: some View {
-        HStack(spacing: 14) {
+    // MARK: - 1. Floating Liquid Glass Top Bar
+    private var liquidTopBar: some View {
+        HStack(spacing: 8) {
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.headline)
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassCapsule()
             }
+            .buttonStyle(LiquidPressButtonStyle())
 
             if photo.isRAW {
                 Text("RAW")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.25))
-                    .foregroundColor(Color.accentColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(LiquidTheme.crimsonSoft)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .liquidGlassCapsule()
             }
 
             Spacer()
 
-            Button { performUndo() } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .foregroundColor(undoStack.isEmpty ? .gray.opacity(0.4) : .white)
-            }
-            .disabled(undoStack.isEmpty)
+            // Floating Glass Action Cluster
+            HStack(spacing: 14) {
+                Button { performUndo() } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(undoStack.isEmpty ? .white.opacity(0.28) : .white)
+                }
+                .disabled(undoStack.isEmpty)
 
-            Button { performRedo() } label: {
-                Image(systemName: "arrow.uturn.forward")
-                    .foregroundColor(redoStack.isEmpty ? .gray.opacity(0.4) : .white)
-            }
-            .disabled(redoStack.isEmpty)
+                Button { performRedo() } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(redoStack.isEmpty ? .white.opacity(0.28) : .white)
+                }
+                .disabled(redoStack.isEmpty)
 
-            Button { showHistogram.toggle() } label: {
-                Image(systemName: "chart.bar.xaxis")
-                    .foregroundColor(showHistogram ? Color.accentColor : .white)
-            }
+                Button {
+                    withAnimation(LiquidTheme.springSnappy) { showBefore.toggle() }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(showBefore ? LiquidTheme.crimsonSoft : .white)
+                }
 
-            Button { showEXIFSheet = true } label: {
-                Image(systemName: "info.circle")
-                    .foregroundColor(.white)
+                Button {
+                    withAnimation(LiquidTheme.springSnappy) { showHistogram.toggle() }
+                } label: {
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(showHistogram ? LiquidTheme.crimsonSoft : .white)
+                }
+
+                Button { showEXIFSheet = true } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white)
+                }
+
+                Button {
+                    pushUndo()
+                    withAnimation(LiquidTheme.springSnappy) { recipe.reset() }
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white)
+                }
             }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .liquidGlassCapsule()
 
             Button {
-                pushUndo()
-                recipe.reset()
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .foregroundColor(.white)
-            }
-
-            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 showExportSheet = true
             } label: {
-                Text("Xuất")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor)
-                    .foregroundColor(.black)
-                    .clipShape(Capsule())
+                Text("Xuất ảnh")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .liquidGlassCapsule(highlighted: true)
             }
+            .buttonStyle(LiquidPressButtonStyle())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
     }
 
-    // MARK: - Main Interactive Canvas
+    // MARK: - 2. Interactive Photo Canvas
     private var canvasArea: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black
+                Color.clear
 
                 if let displayImg = (showBefore ? originalPreviewImage : renderedImage) ?? originalPreviewImage {
                     let imgAspect = displayImg.size.width / max(1, displayImg.size.height)
@@ -225,8 +276,9 @@ public struct EditorView: View {
                             .resizable()
                             .scaledToFit()
                             .frame(width: fitSize.width, height: fitSize.height)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: Color.black.opacity(0.65), radius: 18, x: 0, y: 10)
 
-                        // Brush stroke live preview when Object Removal is active
                         if isBrushRemovalActive && !activeStrokePoints.isEmpty {
                             Path { path in
                                 for (idx, pt) in activeStrokePoints.enumerated() {
@@ -234,7 +286,10 @@ public struct EditorView: View {
                                     if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
                                 }
                             }
-                            .stroke(Color.red.opacity(0.65), style: StrokeStyle(lineWidth: CGFloat(brushRadius) * fitSize.width, lineCap: .round, lineJoin: .round))
+                            .stroke(
+                                LiquidTheme.crimson.opacity(0.70),
+                                style: StrokeStyle(lineWidth: CGFloat(brushRadius) * fitSize.width, lineCap: .round, lineJoin: .round)
+                            )
                             .frame(width: fitSize.width, height: fitSize.height)
                         }
                     }
@@ -245,7 +300,9 @@ public struct EditorView: View {
                                 zoomScale = max(1.0, min(5.0, lastZoomScale * val))
                             }
                             .onEnded { _ in
-                                lastZoomScale = zoomScale
+                                withAnimation(LiquidTheme.springSnappy) {
+                                    lastZoomScale = zoomScale
+                                }
                             }
                     )
                     .simultaneousGesture(
@@ -264,96 +321,85 @@ public struct EditorView: View {
                             }
                     )
                     .onTapGesture(count: 2) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(LiquidTheme.springSnappy) {
                             zoomScale = 1.0
                             lastZoomScale = 1.0
                         }
                     }
                 } else {
-                    ProgressView("Đang giải mã ảnh...")
-                        .tint(Color.accentColor)
+                    VStack(spacing: 10) {
+                        ProgressView().tint(LiquidTheme.crimsonSoft)
+                        Text("Đang giải mã ảnh 16-bit...")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.6))
+                    }
                 }
 
-                // Top-left Histogram & Before/After badge
+                // Floating Histogram + Active Film Badge
                 VStack {
                     HStack(alignment: .top) {
                         if showHistogram {
                             HistogramView(data: histogram)
+                                .transition(.scale(scale: 0.9).combined(with: .opacity))
                         }
                         Spacer()
-                        Button {
-                            // Tap toggles Before/After
-                            showBefore.toggle()
-                        } label: {
-                            Text(showBefore ? "TRƯỚC" : "SAU")
-                                .font(.caption2.bold())
+                        if showBefore {
+                            Text("ẢNH GỐC")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.white)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(showBefore ? Color.accentColor : Color.black.opacity(0.65))
-                                .foregroundColor(showBefore ? .black : .white)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+                                .liquidGlassCapsule(highlighted: true)
+                                .transition(.opacity)
+                        } else if let film = recipe.filmSimulationName {
+                            Text("\(film) · \(Int(recipe.filmIntensity * 100))%")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.92))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .liquidGlassCapsule()
+                                .transition(.opacity)
                         }
                     }
-                    .padding(10)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
                     Spacer()
                 }
             }
         }
     }
 
-    // MARK: - Tool Inspector Panel
-    private var toolInspectorPanel: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                switch selectedTool {
-                case .light:
-                    SliderRow(title: "Exposure (EV)", value: $recipe.exposure, range: -4...4, onEditingChanged: trackUndo)
-                    SliderRow(title: "Contrast", value: $recipe.contrast, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Highlights", value: $recipe.highlights, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Shadows", value: $recipe.shadows, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Whites", value: $recipe.whites, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Blacks", value: $recipe.blacks, range: -1...1, onEditingChanged: trackUndo)
-                    if photo.isRAW {
-                        Divider().background(Color.white.opacity(0.12))
-                        Text("Giải mã RAW (16-bit CIRAWFilter)")
-                            .font(.caption2.bold())
-                            .foregroundColor(Color.accentColor)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        SliderRow(title: "RAW Boost", value: $recipe.raw.boostAmount, range: 0...1, defaultValue: 0.5)
-                        SliderRow(title: "RAW Shadow Bias", value: $recipe.raw.shadowBias, range: -1...1, defaultValue: 0)
-                    }
+    // MARK: - 3. Floating Liquid Glass Inspector Panel
+    private var liquidInspectorCard: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 10) {
+                switch selectedTab {
+                case .film:
+                    FilmSimulationPanelView(
+                        recipe: $recipe,
+                        customPresets: store.customPresets,
+                        availableLUTs: store.availableLUTs,
+                        filmThumbnails: filmThumbnails,
+                        originalThumb: originalThumb,
+                        onSaveCustomPreset: { showSavePresetAlert = true },
+                        onImportLUT: { showLUTImporter = true },
+                        onSelectCustomPreset: { preset in
+                            pushUndo()
+                            let keepCrop = recipe.crop
+                            let keepFrame = recipe.frame
+                            recipe = preset.recipe
+                            recipe.crop = keepCrop
+                            recipe.frame = keepFrame
+                        }
+                    )
 
-                case .color:
-                    SliderRow(title: "Temperature (Nhiệt độ màu)", value: $recipe.temperature, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Tint (Sắc xanh/hồng)", value: $recipe.tint, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Vibrance (Sống động)", value: $recipe.vibrance, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Saturation (Bão hòa)", value: $recipe.saturation, range: -1...1, onEditingChanged: trackUndo)
+                case .edit:
+                    editAccordionPanel
 
-                case .hsl:
-                    HSLPanelView(hsl: $recipe.hsl)
-
-                case .curve:
-                    ToneCurveEditor(curve: $recipe.toneCurve)
-
-                case .grade:
-                    ColorWheelView(grading: $recipe.colorGrading)
-
-                case .detail:
-                    SliderRow(title: "Clarity (Độ nổi khối)", value: $recipe.clarity, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Sharpening (Độ nét)", value: $recipe.sharpening, range: 0...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Dehaze (Khử mù)", value: $recipe.dehaze, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Vignette (Tối góc)", value: $recipe.vignette, range: -1...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Film Grain (Hạt phim)", value: $recipe.grain, range: 0...1, onEditingChanged: trackUndo)
-                    SliderRow(title: "Fade (Mờ đen)", value: $recipe.fade, range: 0...1, onEditingChanged: trackUndo)
-
-                case .presets:
-                    presetsAndLUTPanel
-
-                case .ai:
+                case .mask:
                     AIPanelView(
                         recipe: $recipe,
-                        isBrushRemovalActive: $isBrushRemovalActive,
+                        isBrushRemovalActive: .constant(false),
                         brushRadius: $brushRadius,
                         isComputingAI: isComputingAI,
                         hasSubjectMask: subjectMaskTexture != nil,
@@ -366,147 +412,177 @@ public struct EditorView: View {
                         }
                     )
 
+                case .erase:
+                    objectRemovalQuickPanel
+
                 case .crop:
                     let aspect = (originalPreviewImage?.size.width ?? 4) / max(1, (originalPreviewImage?.size.height ?? 3))
                     CropPanelView(crop: $recipe.crop, imageAspect: aspect)
+
+                case .frame:
+                    FramePanelView(frame: $recipe.frame)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
         }
-        .frame(height: 220)
-        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+        .frame(height: selectedTab == .film ? 196 : 238)
+        .liquidGlassCard(cornerRadius: 24, fillOpacity: 0.08)
+        .padding(.horizontal, 10)
+        .animation(LiquidTheme.springFluid, value: selectedTab)
     }
 
-    // MARK: - Presets & 3D LUT Panel
-    private var presetsAndLUTPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Bộ màu Preset")
-                    .font(.caption.bold())
-                    .foregroundColor(.white)
-                Spacer()
-                Button {
-                    showSavePresetAlert = true
-                } label: {
-                    Label("Lưu Preset", systemImage: "plus.circle")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Color.accentColor)
-                }
-            }
-
+    // MARK: - DarkRoom Accordion Edit Panel
+    private var editAccordionPanel: some View {
+        VStack(spacing: 10) {
+            // Section Selector Pills
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(store.allPresets) { preset in
+                HStack(spacing: 6) {
+                    ForEach(EditAccordionSection.allCases) { sec in
+                        let active = expandedSection == sec
                         Button {
-                            pushUndo()
-                            let keepCrop = recipe.crop
-                            let keepMasks = (recipe.subjectMask, recipe.backgroundMask, recipe.portraitRetouch, recipe.healStrokes)
-                            recipe = preset.recipe
-                            recipe.crop = keepCrop
-                            recipe.subjectMask = keepMasks.0
-                            recipe.backgroundMask = keepMasks.1
-                            recipe.portraitRetouch = keepMasks.2
-                            recipe.healStrokes = keepMasks.3
-                        } label: {
-                            VStack(spacing: 4) {
-                                Text(preset.name)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(.white)
-                                Text(preset.category)
-                                    .font(.caption2)
-                                    .foregroundColor(.gray)
+                            withAnimation(LiquidTheme.springSnappy) {
+                                expandedSection = sec
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.09))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.15), lineWidth: 0.5))
-                        }
-                    }
-                }
-            }
-
-            Divider().background(Color.white.opacity(0.12))
-
-            HStack {
-                Text("3D LUT (.cube)")
-                    .font(.caption.bold())
-                    .foregroundColor(.white)
-                Spacer()
-                Button {
-                    showLUTImporter = true
-                } label: {
-                    Label("Nhập .cube", systemImage: "square.and.arrow.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Color.accentColor)
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Button {
-                        recipe.lutFileName = nil
-                    } label: {
-                        Text("Không dùng")
-                            .font(.caption)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(recipe.lutFileName == nil ? Color.accentColor : Color.white.opacity(0.08))
-                            .foregroundColor(recipe.lutFileName == nil ? .black : .white)
-                            .clipShape(Capsule())
-                    }
-                    ForEach(store.availableLUTs, id: \.self) { lut in
-                        let active = recipe.lutFileName == lut
-                        Button {
-                            pushUndo()
-                            recipe.lutFileName = lut
+                            UISelectionFeedbackGenerator().selectionChanged()
                         } label: {
-                            Text(lut.replacingOccurrences(of: ".cube", with: ""))
-                                .font(.caption)
-                                .padding(.horizontal, 10)
+                            Label(sec.rawValue, systemImage: sec.icon)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .foregroundColor(active ? .white : .white.opacity(0.62))
+                                .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
-                                .background(active ? Color.accentColor : Color.white.opacity(0.08))
-                                .foregroundColor(active ? .black : .white)
-                                .clipShape(Capsule())
+                                .liquidGlassCapsule(highlighted: active)
                         }
+                        .buttonStyle(LiquidPressButtonStyle())
                     }
                 }
             }
 
-            if recipe.lutFileName != nil {
-                SliderRow(title: "Cường độ LUT", value: $recipe.lutIntensity, range: 0...1, defaultValue: 1.0)
+            switch expandedSection {
+            case .light:
+                SliderRow(title: "Độ sáng (EV)", value: $recipe.exposure, range: -4...4, format: "%.2f", displayMultiplier: 1, onEditingChanged: trackUndo)
+                SliderRow(title: "Tương phản", value: $recipe.contrast, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Vùng sáng", value: $recipe.highlights, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Vùng tối", value: $recipe.shadows, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Điểm trắng", value: $recipe.whites, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Điểm đen", value: $recipe.blacks, range: -1...1, onEditingChanged: trackUndo)
+                if photo.isRAW {
+                    Divider().background(Color.white.opacity(0.14))
+                    SliderRow(title: "RAW Boost", value: $recipe.raw.boostAmount, range: 0...1, defaultValue: 0.5)
+                    SliderRow(title: "RAW Shadow Bias", value: $recipe.raw.shadowBias, range: -1...1, defaultValue: 0)
+                }
+
+            case .curve:
+                ToneCurveEditor(curve: $recipe.toneCurve)
+
+            case .color:
+                SliderRow(title: "Nhiệt độ", value: $recipe.temperature, range: -1...1, trackStyle: .temperature, onEditingChanged: trackUndo)
+                SliderRow(title: "Tông màu", value: $recipe.tint, range: -1...1, trackStyle: .tint, onEditingChanged: trackUndo)
+                SliderRow(title: "Độ tươi", value: $recipe.vibrance, range: -1...1, trackStyle: .vibrance, onEditingChanged: trackUndo)
+                SliderRow(title: "Bão hòa", value: $recipe.saturation, range: -1...1, trackStyle: .saturation, onEditingChanged: trackUndo)
+
+            case .grading:
+                ColorWheelView(grading: $recipe.colorGrading)
+                Divider().background(Color.white.opacity(0.14))
+                HSLPanelView(hsl: $recipe.hsl)
+
+            case .detail:
+                SliderRow(title: "Độ nổi khối (Clarity)", value: $recipe.clarity, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Độ nét (Sharpen)", value: $recipe.sharpening, range: 0...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Khử mù (Dehaze)", value: $recipe.dehaze, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "AI Khử nhiễu", value: $recipe.aiDenoise, range: 0...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Tối góc (Vignette)", value: $recipe.vignette, range: -1...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Hạt phim (Grain)", value: $recipe.grain, range: 0...1, onEditingChanged: trackUndo)
+                SliderRow(title: "Mờ đen (Fade)", value: $recipe.fade, range: 0...1, onEditingChanged: trackUndo)
             }
         }
     }
 
-    // MARK: - Bottom Tool Rail
-    private var bottomToolRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(EditorTool.allCases) { tool in
-                    let active = selectedTool == tool
-                    Button {
-                        selectedTool = tool
-                        if tool != .ai { isBrushRemovalActive = false }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: tool.icon)
-                                .font(.system(size: 17))
-                            Text(tool.rawValue)
-                                .font(.system(size: 10, weight: .medium))
+    private var objectRemovalQuickPanel: some View {
+        VStack(spacing: 10) {
+            Text("Tô trực tiếp ngón tay lên vật thể cần xóa trên ảnh. GPU Metal sẽ tái tạo vùng nền tự động.")
+                .font(.caption)
+                .foregroundColor(.white.opacity(0.68))
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            SliderRow(
+                title: "Kích thước cọ tẩy",
+                value: $brushRadius,
+                range: 0.01...0.12,
+                defaultValue: 0.035,
+                format: "%.0f",
+                displayMultiplier: 1000,
+                trackStyle: .intensity
+            )
+
+            HStack {
+                Text("Số nét đã tẩy: \(recipe.healStrokes.count)")
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.78))
+                Spacer()
+                Button("Hoàn tác nét cuối") {
+                    if !recipe.healStrokes.isEmpty { recipe.healStrokes.removeLast() }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .liquidGlassCapsule()
+                .disabled(recipe.healStrokes.isEmpty)
+
+                Button("Xóa hết") {
+                    pushUndo()
+                    recipe.healStrokes.removeAll()
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(LiquidTheme.crimsonSoft)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .liquidGlassCapsule()
+                .disabled(recipe.healStrokes.isEmpty)
+            }
+        }
+    }
+
+    // MARK: - 4. Floating Liquid Glass Bottom Dock
+    private var liquidBottomDock: some View {
+        HStack(spacing: 2) {
+            ForEach(EditorTab.allCases) { tab in
+                let active = selectedTab == tab
+                Button {
+                    withAnimation(LiquidTheme.springSnappy) {
+                        selectedTab = tab
+                    }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 16, weight: active ? .semibold : .regular))
+                        Text(tab.rawValue)
+                            .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .foregroundColor(active ? .white : .white.opacity(0.55))
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(LiquidTheme.crimson.opacity(0.28))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(LiquidTheme.crimsonSoft.opacity(0.65), lineWidth: 0.9)
+                                )
+                                .matchedGeometryEffect(id: "activeEditorTab", in: tabNamespace)
                         }
-                        .frame(width: 64, height: 52)
-                        .foregroundColor(active ? Color.accentColor : .white.opacity(0.65))
-                        .background(active ? Color.accentColor.opacity(0.14) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
         }
-        .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+        .padding(5)
+        .liquidGlassCard(cornerRadius: 22, fillOpacity: 0.10)
+        .padding(.horizontal, 10)
     }
 
     // MARK: - EXIF Sheet
@@ -536,11 +612,13 @@ public struct EditorView: View {
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - Pipeline Actions
+    // MARK: - Pipeline & Live Film Thumbnails
     private func loadSourceImage() {
         guard let pipe = pipeline else { return }
         let url = store.photoURL(for: photo)
         let rawCfg = recipe.raw
+        let lutsDir = store.lutsDir
+
         DispatchQueue.global(qos: .userInitiated).async {
             guard let ci = RAWLoader.loadCIImage(from: url, rawSettings: rawCfg, maxDimension: 1600),
                   let tex = pipe.makeTexture(from: ci),
@@ -554,6 +632,32 @@ public struct EditorView: View {
                 self.originalPreviewImage = origUI
                 self.renderPreview()
             }
+
+            // Generate tiny 150px live preview thumbnails for all Film Simulations
+            if let smallCI = RAWLoader.loadCIImage(from: url, rawSettings: rawCfg, maxDimension: 150),
+               let smallTex = pipe.makeTexture(from: smallCI),
+               let smallOrigCG = pipe.makeCGImage(from: smallTex, crop: CropSettings()) {
+                let smallOrigUI = UIImage(cgImage: smallOrigCG)
+                DispatchQueue.main.async {
+                    self.originalThumb = smallOrigUI
+                }
+
+                for preset in ColorPreset.builtInPresets {
+                    var previewRecipe = EditRecipe()
+                    previewRecipe.filmSimulationName = preset.name
+                    previewRecipe.filmIntensity = 1.0
+                    if let outTex = pipe.render(
+                        sourceTexture: smallTex,
+                        recipe: previewRecipe,
+                        lutsDirectory: lutsDir
+                    ), let cg = pipe.makeCGImage(from: outTex, crop: CropSettings()) {
+                        let thumbUI = UIImage(cgImage: cg)
+                        DispatchQueue.main.async {
+                            self.filmThumbnails[preset.name] = thumbUI
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -563,6 +667,7 @@ public struct EditorView: View {
         let sMask = subjectMaskTexture
         let pMask = portraitMaskTexture
         let lutsDir = store.lutsDir
+        let meta = photo.metadata
 
         DispatchQueue.global(qos: .userInteractive).async {
             let healMask = AIEngine.rasterizeHealMask(
@@ -579,11 +684,12 @@ public struct EditorView: View {
                 inpaintMaskTexture: healMask,
                 lutsDirectory: lutsDir
             ),
-            let cg = pipe.makeCGImage(from: outTex, crop: currentRecipe.crop) else {
+            let rawCG = pipe.makeCGImage(from: outTex, crop: currentRecipe.crop) else {
                 return
             }
-            let hist = HistogramCalculator.compute(from: cg)
-            let ui = UIImage(cgImage: cg)
+            let finalCG = FrameRenderer.apply(to: rawCG, frame: currentRecipe.frame, metadata: meta)
+            let hist = HistogramCalculator.compute(from: rawCG)
+            let ui = UIImage(cgImage: finalCG)
             DispatchQueue.main.async {
                 self.renderedImage = ui
                 self.histogram = hist
@@ -599,9 +705,7 @@ public struct EditorView: View {
             await MainActor.run {
                 self.subjectMaskTexture = mask
                 self.isComputingAI = false
-                if mask != nil {
-                    self.recipe.subjectMask.enabled = true
-                }
+                if mask != nil { self.recipe.subjectMask.enabled = true }
                 self.renderPreview()
             }
         }
@@ -615,9 +719,7 @@ public struct EditorView: View {
             await MainActor.run {
                 self.portraitMaskTexture = mask
                 self.isComputingAI = false
-                if mask != nil {
-                    self.recipe.portraitRetouch.enabled = true
-                }
+                if mask != nil { self.recipe.portraitRetouch.enabled = true }
                 self.renderPreview()
             }
         }
@@ -639,13 +741,13 @@ public struct EditorView: View {
     private func performUndo() {
         guard let prev = undoStack.popLast() else { return }
         redoStack.append(recipe)
-        recipe = prev
+        withAnimation(LiquidTheme.springSnappy) { recipe = prev }
     }
 
     private func performRedo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(recipe)
-        recipe = next
+        withAnimation(LiquidTheme.springSnappy) { recipe = next }
     }
 
     private func aspectFitSize(aspect: CGFloat, in container: CGSize) -> CGSize {

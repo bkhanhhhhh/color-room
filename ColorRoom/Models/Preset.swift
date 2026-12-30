@@ -1,135 +1,288 @@
 import Foundation
 
+public enum FilmBrand: String, CaseIterable, Codable, Identifiable {
+    case fujifilm = "Fujifilm"
+    case sony = "Sony"
+    case canon = "Canon"
+    case ricoh = "Ricoh"
+    case sigma = "Sigma"
+    case mine = "Của tôi"
+
+    public var id: String { rawValue }
+}
+
 public struct ColorPreset: Codable, Identifiable, Equatable {
     public var id: UUID
     public var name: String
-    public var category: String
+    public var brand: FilmBrand
     public var isBuiltIn: Bool
     public var recipe: EditRecipe
 
     public init(
         id: UUID = UUID(),
         name: String,
-        category: String = "Tùy chỉnh",
+        brand: FilmBrand = .mine,
         isBuiltIn: Bool = false,
         recipe: EditRecipe
     ) {
         self.id = id
         self.name = name
-        self.category = category
+        self.brand = brand
         self.isBuiltIn = isBuiltIn
         self.recipe = recipe
     }
 
-    public static let builtInPresets: [ColorPreset] = {
-        var list: [ColorPreset] = []
+    public static func presets(for brand: FilmBrand, custom: [ColorPreset]) -> [ColorPreset] {
+        if brand == .mine {
+            return custom
+        }
+        return builtInPresets.filter { $0.brand == brand }
+    }
 
-        // 1. Portra 400
-        var portra = EditRecipe()
-        portra.exposure = 0.15
-        portra.contrast = -0.08
-        portra.highlights = -0.25
-        portra.shadows = 0.20
-        portra.temperature = 0.14
-        portra.tint = 0.05
-        portra.vibrance = 0.12
-        portra.saturation = -0.06
-        portra.fade = 0.12
-        portra.grain = 0.18
-        portra.colorGrading.shadows = ColorWheelValue(hue: 0.55, saturation: 0.12, luminance: 0.04)
-        portra.colorGrading.highlights = ColorWheelValue(hue: 0.10, saturation: 0.16, luminance: 0.0)
-        list.append(ColorPreset(name: "Portra 400", category: "Film", isBuiltIn: true, recipe: portra))
+    /// Blends a film simulation preset into a base recipe using intensity [0...1]
+    public static func blend(base: EditRecipe, film: EditRecipe, intensity: Float) -> EditRecipe {
+        let t = max(0, min(1, intensity))
+        guard t > 0.001 else { return base }
 
-        // 2. Kodak Gold 200
-        var gold = EditRecipe()
-        gold.exposure = 0.10
-        gold.contrast = 0.12
-        gold.highlights = -0.15
-        gold.shadows = 0.10
-        gold.temperature = 0.28
-        gold.tint = 0.04
-        gold.vibrance = 0.18
-        gold.grain = 0.22
-        gold.fade = 0.08
-        gold.colorGrading.midtones = ColorWheelValue(hue: 0.11, saturation: 0.18, luminance: 0.0)
-        list.append(ColorPreset(name: "Kodak Gold", category: "Film", isBuiltIn: true, recipe: gold))
+        var out = base
+        out.exposure += film.exposure * t
+        out.contrast = clamp(out.contrast + film.contrast * t, -1, 1)
+        out.highlights = clamp(out.highlights + film.highlights * t, -1, 1)
+        out.shadows = clamp(out.shadows + film.shadows * t, -1, 1)
+        out.whites = clamp(out.whites + film.whites * t, -1, 1)
+        out.blacks = clamp(out.blacks + film.blacks * t, -1, 1)
+        out.temperature = clamp(out.temperature + film.temperature * t, -1, 1)
+        out.tint = clamp(out.tint + film.tint * t, -1, 1)
+        out.vibrance = clamp(out.vibrance + film.vibrance * t, -1, 1)
+        out.saturation = clamp(out.saturation + film.saturation * t, -1, 1)
+        out.clarity = clamp(out.clarity + film.clarity * t, -1, 1)
+        out.dehaze = clamp(out.dehaze + film.dehaze * t, -1, 1)
+        out.vignette = clamp(out.vignette + film.vignette * t, -1, 1)
+        out.grain = clamp(out.grain + film.grain * t, 0, 1)
+        out.fade = clamp(out.fade + film.fade * t, 0, 1)
 
-        // 3. Fuji Classic Chrome
-        var fuji = EditRecipe()
-        fuji.contrast = 0.18
-        fuji.highlights = -0.20
-        fuji.shadows = -0.12
-        fuji.temperature = -0.05
-        fuji.saturation = -0.18
-        fuji.vibrance = 0.08
-        fuji.clarity = 0.15
-        fuji.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.15, saturation: -0.25, luminance: -0.10)
-        fuji.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.10, saturation: -0.30, luminance: -0.12)
-        fuji.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: 0.05, saturation: 0.12, luminance: -0.05)
-        list.append(ColorPreset(name: "Classic Chrome", category: "Fuji", isBuiltIn: true, recipe: fuji))
+        for i in 0..<min(out.hsl.count, film.hsl.count) {
+            out.hsl[i].hue = clamp(out.hsl[i].hue + film.hsl[i].hue * t, -1, 1)
+            out.hsl[i].saturation = clamp(out.hsl[i].saturation + film.hsl[i].saturation * t, -1, 1)
+            out.hsl[i].luminance = clamp(out.hsl[i].luminance + film.hsl[i].luminance * t, -1, 1)
+        }
 
-        // 4. CineStill 800T (Night / Tungsten)
-        var cinestill = EditRecipe()
-        cinestill.contrast = 0.22
-        cinestill.highlights = 0.10
-        cinestill.shadows = 0.15
-        cinestill.temperature = -0.24
-        cinestill.tint = 0.08
-        cinestill.vibrance = 0.16
-        cinestill.grain = 0.28
-        cinestill.vignette = -0.25
-        cinestill.colorGrading.shadows = ColorWheelValue(hue: 0.52, saturation: 0.30, luminance: -0.05)
-        cinestill.colorGrading.highlights = ColorWheelValue(hue: 0.06, saturation: 0.24, luminance: 0.05)
-        list.append(ColorPreset(name: "CineStill 800T", category: "Night", isBuiltIn: true, recipe: cinestill))
+        // Blend 3-way color grading wheels
+        out.colorGrading.shadows = blendWheel(out.colorGrading.shadows, film.colorGrading.shadows, t)
+        out.colorGrading.midtones = blendWheel(out.colorGrading.midtones, film.colorGrading.midtones, t)
+        out.colorGrading.highlights = blendWheel(out.colorGrading.highlights, film.colorGrading.highlights, t)
+        out.colorGrading.balance = clamp(out.colorGrading.balance + film.colorGrading.balance * t, -1, 1)
+        return out
+    }
 
-        // 5. Moody DarkRoom
-        var moody = EditRecipe()
-        moody.exposure = -0.25
-        moody.contrast = 0.28
-        moody.highlights = -0.35
-        moody.shadows = -0.15
-        moody.blacks = -0.18
-        moody.saturation = -0.22
-        moody.clarity = 0.25
-        moody.vignette = -0.35
-        moody.fade = 0.10
-        moody.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: -0.20, saturation: -0.45, luminance: -0.20)
-        list.append(ColorPreset(name: "Moody Dark", category: "DarkRoom", isBuiltIn: true, recipe: moody))
+    private static func blendWheel(_ a: ColorWheelValue, _ b: ColorWheelValue, _ t: Float) -> ColorWheelValue {
+        if b.saturation < 0.001 && abs(b.luminance) < 0.001 { return a }
+        if a.saturation < 0.001 {
+            return ColorWheelValue(hue: b.hue, saturation: b.saturation * t, luminance: a.luminance + b.luminance * t)
+        }
+        return ColorWheelValue(
+            hue: b.hue,
+            saturation: min(1, a.saturation * (1 - t) + b.saturation * t),
+            luminance: clamp(a.luminance + b.luminance * t, -1, 1)
+        )
+    }
 
-        // 6. Teal & Orange Cinema
-        var tealOrange = EditRecipe()
-        tealOrange.contrast = 0.20
-        tealOrange.highlights = -0.15
-        tealOrange.shadows = 0.10
-        tealOrange.vibrance = 0.15
-        tealOrange.clarity = 0.12
-        tealOrange.colorGrading.shadows = ColorWheelValue(hue: 0.53, saturation: 0.34, luminance: -0.04)
-        tealOrange.colorGrading.highlights = ColorWheelValue(hue: 0.08, saturation: 0.28, luminance: 0.02)
-        list.append(ColorPreset(name: "Teal & Orange", category: "Cinema", isBuiltIn: true, recipe: tealOrange))
+    private static func clamp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {
+        max(lo, min(hi, v))
+    }
 
-        // 7. Ilford HP5 B&W
-        var bw = EditRecipe()
-        bw.contrast = 0.34
-        bw.highlights = 0.10
-        bw.shadows = -0.12
-        bw.blacks = -0.15
-        bw.saturation = -1.0
-        bw.clarity = 0.30
-        bw.grain = 0.32
-        bw.fade = 0.08
-        list.append(ColorPreset(name: "Tri-X B&W", category: "B&W", isBuiltIn: true, recipe: bw))
+    private static func make(_ name: String, _ brand: FilmBrand, _ configure: (inout EditRecipe) -> Void) -> ColorPreset {
+        var r = EditRecipe()
+        configure(&r)
+        return ColorPreset(name: name, brand: brand, isBuiltIn: true, recipe: r)
+    }
 
-        // 8. Clean Editorial
-        var clean = EditRecipe()
-        clean.exposure = 0.12
-        clean.contrast = 0.08
-        clean.highlights = -0.18
-        clean.shadows = 0.22
-        clean.whites = 0.08
-        clean.vibrance = 0.10
-        clean.sharpening = 0.25
-        list.append(ColorPreset(name: "Clean Editorial", category: "Portrait", isBuiltIn: true, recipe: clean))
+    // MARK: - Complete Film Simulation Catalog
+    public static let builtInPresets: [ColorPreset] = [
+        // ==================== FUJIFILM ====================
+        make("Classic Chrome", .fujifilm) { r in
+            r.contrast = 0.20; r.highlights = -0.22; r.shadows = -0.14; r.blacks = -0.06
+            r.temperature = -0.04; r.saturation = -0.22; r.vibrance = 0.08; r.clarity = 0.14; r.fade = 0.06
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.18, saturation: -0.28, luminance: -0.12)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.12, saturation: -0.35, luminance: -0.14)
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: 0.05, saturation: 0.10, luminance: -0.06)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.56, saturation: 0.12, luminance: -0.02)
+        },
+        make("Classic Neg.", .fujifilm) { r in
+            r.contrast = 0.28; r.highlights = -0.16; r.shadows = -0.18; r.temperature = 0.08; r.tint = 0.05
+            r.saturation = -0.14; r.fade = 0.10; r.grain = 0.14
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: 0.08, saturation: 0.18, luminance: -0.10)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.22, saturation: -0.28, luminance: -0.18)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.10, luminance: 0.05)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.48, saturation: 0.18, luminance: -0.04)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.08, saturation: 0.16, luminance: 0.02)
+        },
+        make("Nostalgic Neg.", .fujifilm) { r in
+            r.exposure = 0.08; r.contrast = 0.12; r.highlights = -0.24; r.shadows = 0.18
+            r.temperature = 0.24; r.tint = 0.04; r.vibrance = 0.12; r.saturation = -0.08; r.fade = 0.10
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.04, saturation: 0.16, luminance: 0.06)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.14, saturation: -0.18, luminance: -0.06)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.10, saturation: 0.24, luminance: 0.02)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.52, saturation: 0.10, luminance: 0.02)
+        },
+        make("Reala Ace", .fujifilm) { r in
+            r.contrast = 0.16; r.highlights = -0.14; r.shadows = 0.10; r.whites = 0.06
+            r.temperature = 0.02; r.vibrance = 0.14; r.saturation = 0.04; r.clarity = 0.10
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.05, saturation: -0.08, luminance: -0.04)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.05, saturation: 0.08, luminance: -0.06)
+        },
+        make("Provia", .fujifilm) { r in
+            r.contrast = 0.10; r.highlights = -0.08; r.shadows = 0.06
+            r.vibrance = 0.12; r.saturation = 0.08
+        },
+        make("Velvia", .fujifilm) { r in
+            r.contrast = 0.26; r.highlights = -0.10; r.shadows = -0.14; r.blacks = -0.08
+            r.vibrance = 0.34; r.saturation = 0.28; r.clarity = 0.16
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.06, saturation: 0.24, luminance: -0.10)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.04, saturation: 0.26, luminance: -0.12)
+            r.hsl[HSLColorBand.magenta.rawValue] = HSLAdjustment(hue: 0.0, saturation: 0.20, luminance: 0.0)
+        },
+        make("Astia", .fujifilm) { r in
+            r.exposure = 0.08; r.contrast = -0.04; r.highlights = -0.16; r.shadows = 0.18
+            r.temperature = 0.06; r.tint = 0.04; r.vibrance = 0.16; r.saturation = 0.04
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: 0.0, saturation: -0.06, luminance: 0.10)
+        },
+        make("Pro Neg. Hi", .fujifilm) { r in
+            r.contrast = 0.22; r.highlights = -0.12; r.shadows = -0.10; r.saturation = -0.12
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: 0.02, saturation: -0.08, luminance: 0.08)
+        },
+        make("Pro Neg. Std", .fujifilm) { r in
+            r.contrast = -0.12; r.highlights = -0.18; r.shadows = 0.20; r.saturation = -0.16; r.fade = 0.08
+        },
+        make("Eterna", .fujifilm) { r in
+            r.contrast = -0.18; r.highlights = -0.30; r.shadows = 0.24; r.saturation = -0.32; r.fade = 0.16
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.54, saturation: 0.16, luminance: 0.03)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.12, saturation: 0.10, luminance: 0.0)
+        },
+        make("Bleach Bypass", .fujifilm) { r in
+            r.contrast = 0.42; r.highlights = 0.10; r.shadows = -0.24; r.blacks = -0.14
+            r.saturation = -0.55; r.clarity = 0.30; r.grain = 0.16
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.58, saturation: 0.12, luminance: -0.04)
+        },
+        make("Acros", .fujifilm) { r in
+            r.contrast = 0.34; r.highlights = 0.08; r.shadows = -0.14; r.blacks = -0.12
+            r.saturation = -1.0; r.clarity = 0.22; r.grain = 0.22
+        },
 
-        return list
-    }()
+        // ==================== SONY CREATIVE LOOK ====================
+        make("FL (Film)", .sony) { r in
+            r.contrast = 0.24; r.highlights = -0.18; r.shadows = -0.10; r.saturation = -0.20; r.vibrance = 0.10
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.12, saturation: 0.12, luminance: -0.16)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.14, saturation: -0.28, luminance: -0.12)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.58, saturation: 0.16, luminance: -0.02)
+            r.fade = 0.06
+        },
+        make("IN (Instant)", .sony) { r in
+            r.contrast = -0.10; r.highlights = -0.22; r.shadows = 0.18; r.saturation = -0.26; r.fade = 0.18; r.grain = 0.16
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.44, saturation: 0.18, luminance: 0.04)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.12, saturation: 0.14, luminance: 0.0)
+        },
+        make("VV2 (Vivid)", .sony) { r in
+            r.exposure = 0.10; r.contrast = 0.18; r.highlights = -0.10; r.shadows = 0.12
+            r.vibrance = 0.28; r.saturation = 0.18; r.clarity = 0.12
+        },
+        make("PT (Portrait)", .sony) { r in
+            r.exposure = 0.10; r.contrast = -0.06; r.highlights = -0.16; r.shadows = 0.18
+            r.temperature = 0.08; r.tint = 0.05; r.vibrance = 0.10
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: 0.0, saturation: -0.08, luminance: 0.12)
+        },
+        make("SH (Soft High)", .sony) { r in
+            r.exposure = 0.26; r.contrast = -0.18; r.highlights = -0.12; r.shadows = 0.30
+            r.temperature = -0.04; r.saturation = -0.16; r.fade = 0.12
+        },
+        make("S-Cinetone", .sony) { r in
+            r.contrast = 0.06; r.highlights = -0.26; r.shadows = 0.14; r.temperature = 0.06
+            r.saturation = -0.12; r.vibrance = 0.08; r.fade = 0.08
+            r.colorGrading.midtones = ColorWheelValue(hue: 0.08, saturation: 0.10, luminance: 0.0)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.56, saturation: 0.12, luminance: 0.0)
+        },
+        make("BW (Mono)", .sony) { r in
+            r.contrast = 0.28; r.shadows = -0.08; r.saturation = -1.0; r.clarity = 0.18
+        },
+
+        // ==================== CANON PICTURE STYLE ====================
+        make("Canon Portrait", .canon) { r in
+            r.exposure = 0.10; r.contrast = 0.04; r.highlights = -0.14; r.shadows = 0.16
+            r.temperature = 0.10; r.tint = 0.08; r.vibrance = 0.12
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: 0.04, saturation: 0.10, luminance: 0.06)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.02, saturation: 0.04, luminance: 0.10)
+        },
+        make("Canon Landscape", .canon) { r in
+            r.contrast = 0.18; r.highlights = -0.14; r.shadows = 0.08; r.vibrance = 0.26; r.clarity = 0.14
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.24, luminance: -0.10)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.04, saturation: 0.22, luminance: -0.06)
+        },
+        make("Canon Warm Film", .canon) { r in
+            r.exposure = 0.08; r.contrast = 0.12; r.highlights = -0.20; r.shadows = 0.16
+            r.temperature = 0.22; r.tint = 0.06; r.fade = 0.10; r.grain = 0.16
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.09, saturation: 0.18, luminance: 0.0)
+        },
+        make("Canon Neutral", .canon) { r in
+            r.contrast = -0.08; r.highlights = -0.16; r.shadows = 0.14; r.saturation = -0.10
+        },
+        make("Canon CineLog", .canon) { r in
+            r.contrast = 0.18; r.highlights = -0.28; r.shadows = 0.12; r.saturation = -0.18; r.fade = 0.12
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.54, saturation: 0.24, luminance: -0.03)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.08, saturation: 0.20, luminance: 0.02)
+        },
+
+        // ==================== RICOH GR ====================
+        make("Positive Film", .ricoh) { r in
+            r.contrast = 0.30; r.highlights = -0.12; r.shadows = -0.18; r.blacks = -0.10
+            r.temperature = 0.08; r.vibrance = 0.18; r.saturation = 0.08; r.clarity = 0.18; r.vignette = -0.22
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.10, saturation: -0.12, luminance: -0.14)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.08, saturation: 0.14, luminance: -0.16)
+        },
+        make("Negative Film", .ricoh) { r in
+            r.contrast = 0.14; r.highlights = -0.22; r.shadows = 0.16; r.temperature = 0.12; r.tint = 0.04
+            r.saturation = -0.16; r.fade = 0.12; r.grain = 0.18
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.46, saturation: 0.16, luminance: 0.02)
+        },
+        make("GR Retro", .ricoh) { r in
+            r.contrast = 0.10; r.temperature = 0.26; r.saturation = -0.28; r.fade = 0.18; r.vignette = -0.28; r.grain = 0.24
+            r.colorGrading.midtones = ColorWheelValue(hue: 0.11, saturation: 0.20, luminance: 0.0)
+        },
+        make("Hi-Contrast B&W", .ricoh) { r in
+            r.contrast = 0.52; r.highlights = 0.14; r.shadows = -0.30; r.blacks = -0.22
+            r.saturation = -1.0; r.clarity = 0.36; r.grain = 0.32; r.vignette = -0.25
+        },
+        make("Cross Process", .ricoh) { r in
+            r.contrast = 0.26; r.temperature = -0.12; r.tint = 0.14; r.vibrance = 0.20
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.48, saturation: 0.30, luminance: -0.04)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.14, saturation: 0.26, luminance: 0.04)
+        },
+
+        // ==================== SIGMA fp ====================
+        make("Teal & Orange", .sigma) { r in
+            r.contrast = 0.22; r.highlights = -0.16; r.shadows = 0.08; r.vibrance = 0.16; r.clarity = 0.14
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.53, saturation: 0.38, luminance: -0.04)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.08, saturation: 0.32, luminance: 0.02)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.20, saturation: 0.15, luminance: -0.10)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.05, saturation: 0.22, luminance: 0.04)
+        },
+        make("Powder Blue", .sigma) { r in
+            r.exposure = 0.14; r.contrast = -0.08; r.highlights = -0.16; r.shadows = 0.20
+            r.temperature = -0.22; r.saturation = -0.18; r.fade = 0.10
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.56, saturation: 0.20, luminance: 0.04)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.58, saturation: 0.14, luminance: 0.02)
+        },
+        make("Forest Green", .sigma) { r in
+            r.contrast = 0.18; r.highlights = -0.18; r.shadows = -0.08; r.temperature = -0.06; r.tint = -0.10
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.14, saturation: 0.18, luminance: -0.16)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.42, saturation: 0.22, luminance: -0.03)
+        },
+        make("FOV Classic Blue", .sigma) { r in
+            r.contrast = 0.24; r.temperature = -0.14; r.vibrance = 0.22; r.clarity = 0.20
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.08, saturation: 0.32, luminance: -0.16)
+        },
+        make("Warm Gold", .sigma) { r in
+            r.contrast = 0.16; r.temperature = 0.30; r.vibrance = 0.18; r.fade = 0.08
+            r.colorGrading.midtones = ColorWheelValue(hue: 0.11, saturation: 0.24, luminance: 0.02)
+        }
+    ]
 }

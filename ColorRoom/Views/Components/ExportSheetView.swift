@@ -112,6 +112,7 @@ public struct ExportSheetView: View {
         let sMask = subjectMask
         let pMask = portraitMask
         let origName = photo.originalName
+        let photoMeta = photo.metadata
         let selectedFormat = format
         let selectedQuality = quality
         let keepEXIF = preserveEXIF
@@ -141,8 +142,16 @@ public struct ExportSheetView: View {
                 inpaintMaskTexture: healTex,
                 lutsDirectory: lutsDirectory
             ),
-            let cgImage = pipe.makeCGImage(from: renderedTex, crop: currentRecipe.crop),
-            let outData = RAWLoader.exportImage(
+            let rawCG = pipe.makeCGImage(from: renderedTex, crop: currentRecipe.crop) else {
+                await MainActor.run {
+                    isExporting = false
+                    statusMessage = "Lỗi render ảnh xuất."
+                }
+                return
+            }
+
+            let cgImage = FrameRenderer.apply(to: rawCG, frame: currentRecipe.frame, metadata: photoMeta)
+            guard let outData = RAWLoader.exportImage(
                 cgImage: cgImage,
                 originalURL: srcURL,
                 format: selectedFormat,
@@ -151,7 +160,7 @@ public struct ExportSheetView: View {
             ) else {
                 await MainActor.run {
                     isExporting = false
-                    statusMessage = "Lỗi render ảnh xuất."
+                    statusMessage = "Lỗi mã hóa tệp ảnh xuất."
                 }
                 return
             }

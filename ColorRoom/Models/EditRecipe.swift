@@ -297,8 +297,34 @@ public struct RAWSettings: Codable, Equatable {
     public init() {}
 }
 
+// MARK: - Film Frame / Border ("Khung ảnh")
+public enum FrameStyle: String, CaseIterable, Codable, Identifiable {
+    case none = "Không"
+    case whiteBorder = "Viền trắng"
+    case blackBorder = "Viền đen"
+    case polaroidEXIF = "Polaroid EXIF"
+    case cinemaLetterbox = "Cinema 2.39"
+
+    public var id: String { rawValue }
+}
+
+public struct FrameSettings: Codable, Equatable {
+    public var style: FrameStyle = .none
+    public var borderThickness: Float = 0.05 // 0.01 ... 0.14
+    public var showEXIFCaption: Bool = true
+
+    public init() {}
+}
+
 // MARK: - Master EditRecipe
 public struct EditRecipe: Codable, Equatable {
+    // Film Simulation (Fujifilm / Sony / Canon / Ricoh / Sigma)
+    public var filmSimulationName: String? = nil
+    public var filmIntensity: Float = 1.0 // 0.0 ... 1.0
+
+    // Frame ("Khung ảnh")
+    public var frame = FrameSettings()
+
     // Light
     public var exposure: Float = 0        // -4.0 ... +4.0 EV
     public var contrast: Float = 0        // -1.0 ... +1.0

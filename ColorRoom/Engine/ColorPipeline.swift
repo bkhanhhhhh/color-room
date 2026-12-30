@@ -232,47 +232,56 @@ public final class ColorPipeline {
             currentInput = ping
         }
 
+        // Resolve non-destructive Film Simulation blending
+        let effectiveRecipe: EditRecipe
+        if let filmName = recipe.filmSimulationName,
+           let filmPreset = ColorPreset.builtInPresets.first(where: { $0.name == filmName }) {
+            effectiveRecipe = ColorPreset.blend(base: recipe, film: filmPreset.recipe, intensity: recipe.filmIntensity)
+        } else {
+            effectiveRecipe = recipe
+        }
+
         // Pass 3: Master Color Grading
-        updateCurveTexture(from: recipe.toneCurve)
-        let lutTex = loadLUTTexture(fileName: recipe.lutFileName, lutsDirectory: lutsDirectory)
+        updateCurveTexture(from: effectiveRecipe.toneCurve)
+        let lutTex = loadLUTTexture(fileName: effectiveRecipe.lutFileName, lutsDirectory: lutsDirectory)
 
         var u = ColorGradingUniforms()
-        u.exposure = recipe.exposure
-        u.contrast = recipe.contrast
-        u.highlights = recipe.highlights
-        u.shadows = recipe.shadows
-        u.whites = recipe.whites
-        u.blacks = recipe.blacks
-        u.temperature = recipe.temperature
-        u.tint = recipe.tint
-        u.vibrance = recipe.vibrance
-        u.saturation = recipe.saturation
-        u.clarity = recipe.clarity
-        u.sharpening = recipe.sharpening
-        u.dehaze = recipe.dehaze
-        u.vignette = recipe.vignette
-        u.grain = recipe.grain
-        u.fade = recipe.fade
-        u.lutIntensity = recipe.lutIntensity
+        u.exposure = effectiveRecipe.exposure
+        u.contrast = effectiveRecipe.contrast
+        u.highlights = effectiveRecipe.highlights
+        u.shadows = effectiveRecipe.shadows
+        u.whites = effectiveRecipe.whites
+        u.blacks = effectiveRecipe.blacks
+        u.temperature = effectiveRecipe.temperature
+        u.tint = effectiveRecipe.tint
+        u.vibrance = effectiveRecipe.vibrance
+        u.saturation = effectiveRecipe.saturation
+        u.clarity = effectiveRecipe.clarity
+        u.sharpening = effectiveRecipe.sharpening
+        u.dehaze = effectiveRecipe.dehaze
+        u.vignette = effectiveRecipe.vignette
+        u.grain = effectiveRecipe.grain
+        u.fade = effectiveRecipe.fade
+        u.lutIntensity = effectiveRecipe.lutIntensity
         u.hasLUT = lutTex != nil ? 1 : 0
         u.hasToneCurve = 1
         u.grainSeed = 1.0
 
         withUnsafeMutablePointer(to: &u.hsl) { tuplePtr in
             let ptr = UnsafeMutableRawPointer(tuplePtr).assumingMemoryBound(to: SIMD4<Float>.self)
-            for i in 0..<min(8, recipe.hsl.count) {
-                let adj = recipe.hsl[i]
+            for i in 0..<min(8, effectiveRecipe.hsl.count) {
+                let adj = effectiveRecipe.hsl[i]
                 ptr[i] = SIMD4<Float>(adj.hue, adj.saturation, adj.luminance, 0)
             }
         }
 
-        let sTint = recipe.colorGrading.shadows.rgbTint
-        let mTint = recipe.colorGrading.midtones.rgbTint
-        let hTint = recipe.colorGrading.highlights.rgbTint
-        u.cgShadows = SIMD4<Float>(sTint.x, sTint.y, sTint.z, recipe.colorGrading.shadows.luminance)
-        u.cgMidtones = SIMD4<Float>(mTint.x, mTint.y, mTint.z, recipe.colorGrading.midtones.luminance)
-        u.cgHighlights = SIMD4<Float>(hTint.x, hTint.y, hTint.z, recipe.colorGrading.highlights.luminance)
-        u.cgBalance = recipe.colorGrading.balance
+        let sTint = effectiveRecipe.colorGrading.shadows.rgbTint
+        let mTint = effectiveRecipe.colorGrading.midtones.rgbTint
+        let hTint = effectiveRecipe.colorGrading.highlights.rgbTint
+        u.cgShadows = SIMD4<Float>(sTint.x, sTint.y, sTint.z, effectiveRecipe.colorGrading.shadows.luminance)
+        u.cgMidtones = SIMD4<Float>(mTint.x, mTint.y, mTint.z, effectiveRecipe.colorGrading.midtones.luminance)
+        u.cgHighlights = SIMD4<Float>(hTint.x, hTint.y, hTint.z, effectiveRecipe.colorGrading.highlights.luminance)
+        u.cgBalance = effectiveRecipe.colorGrading.balance
 
         if let enc = cmdBuf.makeComputeCommandEncoder() {
             enc.setComputePipelineState(colorGradingPSO)

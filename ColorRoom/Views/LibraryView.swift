@@ -9,34 +9,42 @@ public struct LibraryView: View {
     @State private var selectedPhoto: PhotoItem? = nil
 
     private let columns = [
-        GridItem(.adaptive(minimum: 112), spacing: 6)
+        GridItem(.adaptive(minimum: 112), spacing: 8)
     ]
 
     public var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea()
+                LinearGradient(
+                    colors: [Color(red: 0.06, green: 0.04, blue: 0.05), LiquidTheme.oledBlack],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
 
                 if store.photos.isEmpty {
                     emptyState
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: columns, spacing: 6) {
+                        LazyVGrid(columns: columns, spacing: 8) {
                             ForEach(store.photos) { item in
                                 photoCell(item)
                                     .onTapGesture {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                         selectedPhoto = item
                                     }
                                     .contextMenu {
                                         Button(role: .destructive) {
-                                            store.deletePhoto(item)
+                                            withAnimation(LiquidTheme.springSnappy) {
+                                                store.deletePhoto(item)
+                                            }
                                         } label: {
                                             Label("Xóa ảnh", systemImage: "trash")
                                         }
                                     }
                             }
                         }
-                        .padding(8)
+                        .padding(12)
                     }
                 }
             }
@@ -48,13 +56,23 @@ public struct LibraryView: View {
                         maxSelectionCount: 20,
                         matching: .images
                     ) {
-                        Label("Photos", systemImage: "photo.on.rectangle.angled")
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .liquidGlassCapsule()
                     }
 
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label("Mở RAW", systemImage: "folder.badge.plus")
+                        Label("RAW", systemImage: "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .liquidGlassCapsule(highlighted: true)
                     }
                 }
             }
@@ -101,42 +119,73 @@ public struct LibraryView: View {
                 Image(uiImage: thumb)
                     .resizable()
                     .scaledToFill()
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 118, maxHeight: 118)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 122, maxHeight: 122)
                     .clipped()
             } else {
                 Rectangle()
                     .fill(Color.white.opacity(0.06))
-                    .frame(height: 118)
+                    .frame(height: 122)
                     .overlay(ProgressView().tint(.gray))
             }
 
-            if item.isRAW {
-                Text("RAW")
-                    .font(.system(size: 9, weight: .bold))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.75))
-                    .foregroundColor(Color.accentColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .padding(5)
+            HStack(spacing: 4) {
+                if item.isRAW {
+                    Text("RAW")
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial)
+                        .foregroundColor(LiquidTheme.crimsonSoft)
+                        .clipShape(Capsule())
+                }
+                if let film = item.recipe.filmSimulationName {
+                    Text(film)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                }
             }
+            .padding(6)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.7)
+        )
+        .shadow(color: Color.black.opacity(0.4), radius: 8, x: 0, y: 4)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "camera.aperture")
-                .font(.system(size: 52))
-                .foregroundColor(Color.accentColor)
-            Text("Phòng tối chỉnh màu RAW trên iPhone")
-                .font(.headline)
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(LiquidTheme.crimson.opacity(0.18))
+                    .frame(width: 96, height: 96)
+                    .blur(radius: 16)
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [.white, LiquidTheme.crimsonSoft],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 82, height: 82)
+                    .liquidGlassCard(cornerRadius: 24, fillOpacity: 0.12)
+            }
+            Text("ColorRoom Film Studio")
+                .font(.title3.bold())
                 .foregroundColor(.white)
-            Text("Chọn ảnh từ Thư viện Photos, mở tệp RAW/DNG từ Tệp (Files), hoặc gửi trực tiếp từ máy tính Windows qua tab Đồng bộ PC.")
+            Text("Giả lập màu phim Fujifilm · Sony · Canon · Ricoh · Sigma, giải mã ảnh RAW 16-bit và AI trên iPhone 12 Pro Max.")
                 .font(.subheadline)
-                .foregroundColor(.gray)
+                .foregroundColor(.white.opacity(0.62))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
+                .padding(.horizontal, 36)
         }
     }
 }

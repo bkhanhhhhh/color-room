@@ -1,20 +1,36 @@
 import SwiftUI
 import UIKit
 
+public enum SliderTrackStyle {
+    case neutral
+    case temperature   // Cool blue -> Neutral -> Warm amber
+    case tint          // Green -> Neutral -> Magenta
+    case vibrance      // Desaturated -> Vibrant spectrum
+    case saturation    // Gray -> Full rainbow
+    case intensity     // Subtle -> Crimson
+}
+
 public struct SliderRow: View {
     public let title: String
     @Binding public var value: Float
     public let range: ClosedRange<Float>
     public var defaultValue: Float = 0
-    public var format: String = "%.2f"
+    public var format: String = "%.0f"
+    public var displayMultiplier: Float = 100
+    public var trackStyle: SliderTrackStyle = .neutral
     public var onEditingChanged: ((Bool) -> Void)? = nil
+
+    @State private var isDragging: Bool = false
+    @State private var crossedZero: Bool = false
 
     public init(
         title: String,
         value: Binding<Float>,
         range: ClosedRange<Float>,
         defaultValue: Float = 0,
-        format: String = "%.2f",
+        format: String = "%.0f",
+        displayMultiplier: Float = 100,
+        trackStyle: SliderTrackStyle = .neutral,
         onEditingChanged: ((Bool) -> Void)? = nil
     ) {
         self.title = title
@@ -22,37 +38,183 @@ public struct SliderRow: View {
         self.range = range
         self.defaultValue = defaultValue
         self.format = format
+        self.displayMultiplier = displayMultiplier
+        self.trackStyle = trackStyle
         self.onEditingChanged = onEditingChanged
     }
 
+    private var normalized: CGFloat {
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        return CGFloat(max(0, min(1, (value - range.lowerBound) / span)))
+    }
+
+    private var zeroNormalized: CGFloat? {
+        guard range.lowerBound < 0 && range.upperBound > 0 else { return nil }
+        let span = range.upperBound - range.lowerBound
+        return CGFloat((0 - range.lowerBound) / span)
+    }
+
+    private var formattedValue: String {
+        let shown = value * displayMultiplier
+        if abs(shown) < 0.05 && format == "%.0f" { return "0" }
+        return String(format: format, shown)
+    }
+
     public var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             HStack {
                 Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(.white.opacity(0.88))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(.white.opacity(isDragging ? 1.0 : 0.86))
                 Spacer()
-                Text(String(format: format, value))
-                    .font(.caption.monospacedDigit())
-                    .foregroundColor(abs(value - defaultValue) > 0.005 ? Color.accentColor : .gray)
-                    .onTapGesture(count: 2) {
-                        value = defaultValue
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onEditingChanged?(false)
-                    }
+                Text(formattedValue)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundColor(abs(value - defaultValue) > 0.005 ? LiquidTheme.crimsonSoft : .white.opacity(0.45))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(isDragging ? Color.white.opacity(0.12) : Color.clear)
+                    )
             }
-            Slider(
-                value: Binding(
-                    get: { Double(value) },
-                    set: { value = Float($0) }
-                ),
-                in: Double(range.lowerBound)...Double(range.upperBound),
-                onEditingChanged: { editing in
-                    onEditingChanged?(editing)
+
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let thumbX = normalized * width
+
+                ZStack(alignment: .leading) {
+                    // Base sleek track
+                    Capsule()
+                        .fill(trackBackground)
+                        .frame(height: 3.2)
+
+                    // Active fill from zero (or left) to thumb
+                    if trackStyle == .neutral || trackStyle == .intensity {
+                        let startX = (zeroNormalized ?? 0) * width
+                        let minX = min(startX, thumbX)
+                        let segW = abs(thumbX - startX)
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [LiquidTheme.crimson, LiquidTheme.crimsonSoft],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(2, segW), height: 3.4)
+                            .offset(x: minX)
+                    }
+
+                    // Center zero notch
+                    if let z = zeroNormalized {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.45))
+                            .frame(width: 1.2, height: 8)
+                            .offset(x: z * width - 0.6)
+                    }
+
+                    // Liquid Glass circular ring thumb (DarkRoom style)
+                    ZStack {
+                        Circle()
+                            .fill(.ultraThinMaterial)
+                            .frame(width: isDragging ? 22 : 17, height: isDragging ? 22 : 17)
+                        Circle()
+                            .fill(Color.black.opacity(0.55))
+                            .frame(width: isDragging ? 13 : 10, height: isDragging ? 13 : 10)
+                        Circle()
+                            .stroke(
+                                isDragging ? LiquidTheme.crimsonSoft : Color.white.opacity(0.95),
+                                lineWidth: isDragging ? 2.4 : 2.0
+                            )
+                            .frame(width: isDragging ? 22 : 17, height: isDragging ? 22 : 17)
+                    }
+                    .shadow(color: Color.black.opacity(0.55), radius: 5, x: 0, y: 2)
+                    .offset(x: max(0, min(width - (isDragging ? 22 : 17), thumbX - (isDragging ? 11 : 8.5))))
+                    .animation(.spring(response: 0.20, dampingFraction: 0.72), value: isDragging)
                 }
-            )
-            .tint(Color.accentColor)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            if !isDragging {
+                                isDragging = true
+                                onEditingChanged?(true)
+                            }
+                            let pct = Float(max(0, min(1, drag.location.x / width)))
+                            var newVal = range.lowerBound + pct * (range.upperBound - range.lowerBound)
+
+                            // Gentle magnetic snap to 0 for bipolar sliders
+                            if range.lowerBound < 0 && range.upperBound > 0 {
+                                let snapThreshold = (range.upperBound - range.lowerBound) * 0.018
+                                if abs(newVal) < snapThreshold {
+                                    newVal = 0
+                                    if !crossedZero {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        crossedZero = true
+                                    }
+                                } else {
+                                    crossedZero = false
+                                }
+                            }
+                            value = newVal
+                        }
+                        .onEnded { _ in
+                            isDragging = false
+                            onEditingChanged?(false)
+                        }
+                )
+            }
+            .frame(height: 24)
         }
         .padding(.vertical, 2)
+        .onTapGesture(count: 2) {
+            withAnimation(LiquidTheme.springSnappy) {
+                value = defaultValue
+            }
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            onEditingChanged?(false)
+        }
+    }
+
+    private var trackBackground: AnyShapeStyle {
+        switch trackStyle {
+        case .neutral:
+            return AnyShapeStyle(Color.white.opacity(0.18))
+        case .intensity:
+            return AnyShapeStyle(Color.white.opacity(0.16))
+        case .temperature:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(red: 0.22, green: 0.55, blue: 0.98), Color.white.opacity(0.35), Color(red: 0.98, green: 0.72, blue: 0.24)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .tint:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(red: 0.24, green: 0.82, blue: 0.44), Color.white.opacity(0.35), Color(red: 0.90, green: 0.30, blue: 0.78)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .vibrance:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color.gray.opacity(0.55), Color.green.opacity(0.75), Color.cyan.opacity(0.85), Color.orange.opacity(0.9)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .saturation:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color.gray.opacity(0.5), .red.opacity(0.85), .yellow.opacity(0.85), .green.opacity(0.85), .blue.opacity(0.85), .purple.opacity(0.85)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        }
     }
 }

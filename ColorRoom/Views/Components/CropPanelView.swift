@@ -11,7 +11,8 @@ public struct CropPanelView: View {
                 value: $crop.straightenDegrees,
                 range: -45...45,
                 defaultValue: 0,
-                format: "%.1f°"
+                format: "%.1f°",
+                displayMultiplier: 1
             )
 
             HStack(spacing: 12) {

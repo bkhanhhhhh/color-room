@@ -149,7 +149,7 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func addCustomPreset(name: String, recipe: EditRecipe) {
-        let preset = ColorPreset(name: name, category: "Của tôi", isBuiltIn: false, recipe: recipe)
+        let preset = ColorPreset(name: name, brand: .mine, isBuiltIn: false, recipe: recipe)
         customPresets.insert(preset, at: 0)
         savePresets()
     }
