@@ -65,10 +65,14 @@ public struct EditorView: View {
     @State private var splitPosition: CGFloat = 0.5
     @State private var showEXIFSheet: Bool = false
     @State private var showExportSheet: Bool = false
+    @State private var showColorMatchSheet: Bool = false
     @State private var showSavePresetAlert: Bool = false
     @State private var newPresetName: String = ""
     @State private var showLUTImporter: Bool = false
     @State private var toastMessage: String? = nil
+    @State private var saveDebounceTask: Task<Void, Never>? = nil
+    @State private var renderGeneration: Int = 0
+    private let renderQueue = DispatchQueue(label: "com.colorroom.editor.render", qos: .userInteractive)
 
     // Render state
     @State private var pipeline: ColorPipeline? = ColorPipeline()
@@ -122,12 +126,59 @@ public struct EditorView: View {
         .onAppear {
             loadSourceImage()
         }
+        .onDisappear {
+            saveDebounceTask?.cancel()
+            store.updateRecipe(recipe, for: photo.id, refreshThumbnail: true)
+        }
         .onChange(of: recipe) { newRecipe in
-            store.updateRecipe(newRecipe, for: photo.id)
             renderPreview()
+            saveDebounceTask?.cancel()
+            saveDebounceTask = Task {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    store.updateRecipe(newRecipe, for: photo.id, refreshThumbnail: false)
+                }
+            }
+        }
+        .onChange(of: selectedTab) { newTab in
+            if newTab == .crop {
+                withAnimation(LiquidTheme.springSnappy) {
+                    zoomScale = 1.0
+                    lastZoomScale = 1.0
+                    panOffset = .zero
+                    lastPanOffset = .zero
+                }
+            }
+            renderPreview()
+        }
+        .onChange(of: showHistogram) { visible in
+            if visible { renderPreview() }
         }
         .onChange(of: recipe.raw) { _ in
             loadSourceImage()
+        }
+        .sheet(isPresented: $showColorMatchSheet) {
+            if let orig = originalPreviewImage {
+                ColorMatchSheetView(
+                    sourceImage: orig,
+                    pipeline: pipeline,
+                    lutsDir: store.lutsDir
+                ) { matched, presetName in
+                    pushUndo()
+                    var next = matched
+                    next.crop = recipe.crop
+                    next.frame = recipe.frame
+                    next.raw = recipe.raw
+                    recipe = next
+                    if let name = presetName {
+                        store.addCustomPreset(name: name, recipe: next)
+                        showToast("Đã khớp màu & lưu Preset \(name)!")
+                    } else {
+                        showToast("Đã khớp màu AI từ ảnh mẫu!")
+                    }
+                }
+            }
         }
         .sheet(isPresented: $showExportSheet) {
             if let pipe = pipeline {
@@ -219,6 +270,15 @@ public struct EditorView: View {
                     Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(isSplitCompare ? LiquidTheme.crimsonSoft : .white)
+                }
+
+                Button {
+                    showColorMatchSheet = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(LiquidTheme.crimsonSoft)
                 }
 
                 Button {
@@ -366,6 +426,10 @@ public struct EditorView: View {
                                 .shadow(color: Color.black.opacity(0.65), radius: 18, x: 0, y: 10)
                         }
 
+                        if selectedTab == .crop {
+                            CropOverlayView(crop: $recipe.crop, canvasSize: fitSize)
+                        }
+
                         if isBrushRemovalActive && !activeStrokePoints.isEmpty {
                             Path { path in
                                 for (idx, pt) in activeStrokePoints.enumerated() {
@@ -385,35 +449,31 @@ public struct EditorView: View {
                     .gesture(
                         MagnificationGesture()
                             .onChanged { val in
-                                let next = max(1.0, min(6.0, lastZoomScale * val))
-                                zoomScale = next
-                                if next <= 1.02 {
-                                    panOffset = .zero
-                                    lastPanOffset = .zero
-                                }
+                                guard selectedTab != .crop else { return }
+                                zoomScale = max(0.75, min(6.0, lastZoomScale * val))
                             }
                             .onEnded { _ in
+                                guard selectedTab != .crop else { return }
                                 withAnimation(LiquidTheme.springSnappy) {
-                                    lastZoomScale = zoomScale
-                                    if zoomScale <= 1.02 {
+                                    if zoomScale < 1.0 {
                                         zoomScale = 1.0
-                                        lastZoomScale = 1.0
                                         panOffset = .zero
                                         lastPanOffset = .zero
                                     }
+                                    lastZoomScale = zoomScale
                                 }
                             }
                     )
                     .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
+                        DragGesture(minimumDistance: isBrushRemovalActive ? 0 : 6)
                             .onChanged { val in
                                 if isBrushRemovalActive {
                                     let nx = Float(max(0, min(1, val.location.x / max(1, fitSize.width))))
                                     let ny = Float(max(0, min(1, val.location.y / max(1, fitSize.height))))
                                     activeStrokePoints.append(NormalizedPoint(x: nx, y: ny))
-                                } else if !isSplitCompare && zoomScale > 1.02 {
-                                    let maxX = max(0, (fitSize.width * zoomScale - geo.size.width) / 2.0 + 40)
-                                    let maxY = max(0, (fitSize.height * zoomScale - geo.size.height) / 2.0 + 40)
+                                } else if !isSplitCompare && selectedTab != .crop {
+                                    let maxX = max(geo.size.width * 0.45, (fitSize.width * zoomScale) / 2.0)
+                                    let maxY = max(geo.size.height * 0.45, (fitSize.height * zoomScale) / 2.0)
                                     let nextW = max(-maxX, min(maxX, lastPanOffset.width + val.translation.width))
                                     let nextH = max(-maxY, min(maxY, lastPanOffset.height + val.translation.height))
                                     panOffset = CGSize(width: nextW, height: nextH)
@@ -425,13 +485,13 @@ public struct EditorView: View {
                                     pushUndo()
                                     recipe.healStrokes.append(HealStroke(points: activeStrokePoints, radius: brushRadius))
                                     activeStrokePoints = []
-                                } else if !isSplitCompare && zoomScale > 1.02 {
+                                } else if !isSplitCompare && selectedTab != .crop {
                                     lastPanOffset = panOffset
                                 }
                             }
                     )
-                    .onLongPressGesture(minimumDuration: 0.14, maximumDistance: 24, pressing: { pressing in
-                        guard !isBrushRemovalActive && !isSplitCompare else { return }
+                    .onLongPressGesture(minimumDuration: 0.24, maximumDistance: 12, pressing: { pressing in
+                        guard !isBrushRemovalActive && !isSplitCompare && selectedTab != .crop else { return }
                         if pressing != isHoldingBefore {
                             if pressing {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -442,8 +502,9 @@ public struct EditorView: View {
                         }
                     }, perform: {})
                     .onTapGesture(count: 2) {
+                        guard selectedTab != .crop else { return }
                         withAnimation(LiquidTheme.springSnappy) {
-                            if zoomScale > 1.05 {
+                            if zoomScale > 1.05 || abs(panOffset.width) > 4 || abs(panOffset.height) > 4 {
                                 zoomScale = 1.0
                                 lastZoomScale = 1.0
                                 panOffset = .zero
@@ -503,16 +564,42 @@ public struct EditorView: View {
                     .padding(.top, 4)
                     Spacer()
 
-                    if let msg = toastMessage {
-                        Text(msg)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .liquidGlassCapsule(highlighted: true)
-                            .padding(.bottom, 10)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    HStack {
+                        if selectedTab != .crop && (zoomScale > 1.02 || abs(panOffset.width) > 4 || abs(panOffset.height) > 4) {
+                            Button {
+                                withAnimation(LiquidTheme.springSnappy) {
+                                    zoomScale = 1.0
+                                    lastZoomScale = 1.0
+                                    panOffset = .zero
+                                    lastPanOffset = .zero
+                                }
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            } label: {
+                                Label("Fit", systemImage: "arrow.down.right.and.arrow.up.left")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .liquidGlassCapsule(highlighted: true)
+                            }
+                            .buttonStyle(LiquidPressButtonStyle())
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        }
+
+                        Spacer()
+
+                        if let msg = toastMessage {
+                            Text(msg)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .liquidGlassCapsule(highlighted: true)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
                 }
             }
         }
@@ -828,19 +915,37 @@ public struct EditorView: View {
 
     private func renderPreview() {
         guard let pipe = pipeline, let srcTex = sourceTexture else { return }
+        renderGeneration &+= 1
+        let gen = renderGeneration
         let currentRecipe = recipe
+        let isCroppingNow = (selectedTab == .crop)
+        let computeHist = showHistogram
         let sMask = subjectMaskTexture
         let pMask = portraitMaskTexture
         let lutsDir = store.lutsDir
         let meta = photo.metadata
 
-        DispatchQueue.global(qos: .userInteractive).async {
-            let healMask = AIEngine.rasterizeHealMask(
-                strokes: currentRecipe.healStrokes,
-                width: srcTex.width,
-                height: srcTex.height,
-                pipeline: pipe
-            )
+        renderQueue.async {
+            // Skip stale intermediate drag frames for 60-120fps silky slider response
+            let healMask = currentRecipe.healStrokes.isEmpty
+                ? nil
+                : AIEngine.rasterizeHealMask(
+                    strokes: currentRecipe.healStrokes,
+                    width: srcTex.width,
+                    height: srcTex.height,
+                    pipeline: pipe
+                )
+
+            // When in Crop tab, show full uncropped photo (with rotation/flip/straighten)
+            // so the user can interactively drag & resize the CropOverlayView box!
+            var effectiveCrop = currentRecipe.crop
+            if isCroppingNow {
+                effectiveCrop.cropX = 0
+                effectiveCrop.cropY = 0
+                effectiveCrop.cropWidth = 1
+                effectiveCrop.cropHeight = 1
+            }
+
             guard let outTex = pipe.render(
                 sourceTexture: srcTex,
                 recipe: currentRecipe,
@@ -849,15 +954,19 @@ public struct EditorView: View {
                 inpaintMaskTexture: healMask,
                 lutsDirectory: lutsDir
             ),
-            let rawCG = pipe.makeCGImage(from: outTex, crop: currentRecipe.crop) else {
+            let rawCG = pipe.makeCGImage(from: outTex, crop: effectiveCrop) else {
                 return
             }
-            let finalCG = FrameRenderer.apply(to: rawCG, frame: currentRecipe.frame, metadata: meta)
-            let hist = HistogramCalculator.compute(from: rawCG)
+            let finalCG = isCroppingNow
+                ? rawCG
+                : FrameRenderer.apply(to: rawCG, frame: currentRecipe.frame, metadata: meta)
+            let hist = computeHist ? HistogramCalculator.compute(from: rawCG) : nil
             let ui = UIImage(cgImage: finalCG)
             DispatchQueue.main.async {
-                self.renderedImage = ui
-                self.histogram = hist
+                if gen == self.renderGeneration {
+                    self.renderedImage = ui
+                    if let hist { self.histogram = hist }
+                }
             }
         }
     }

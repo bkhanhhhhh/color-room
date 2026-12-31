@@ -267,9 +267,9 @@ private struct HorizontalSliderPanOverlay: UIViewRepresentable {
                 return true
             }
             let velocity = pan.velocity(in: view)
-            // Only engage slider scrubbing when the user intentionally drags horizontally.
-            // Vertical or steep diagonal drags yield immediately to the parent ScrollView!
-            return abs(velocity.x) > abs(velocity.y) * 1.35
+            // Engage smoothly on any horizontal or gentle diagonal drag;
+            // only yield to parent ScrollView when clearly scrolling vertically.
+            return abs(velocity.x) >= abs(velocity.y) * 0.92
         }
 
         @objc func handlePan(_ pan: UIPanGestureRecognizer) {

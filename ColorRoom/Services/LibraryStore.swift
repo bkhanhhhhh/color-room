@@ -162,12 +162,14 @@ public final class LibraryStore: ObservableObject {
     }
 
     // MARK: - Update / Delete
-    public func updateRecipe(_ recipe: EditRecipe, for photoID: UUID) {
+    public func updateRecipe(_ recipe: EditRecipe, for photoID: UUID, refreshThumbnail: Bool = true) {
         guard let idx = photos.firstIndex(where: { $0.id == photoID }) else { return }
         photos[idx].recipe = recipe
         photos[idx].modifiedAt = Date()
         saveLibrary()
-        loadThumbnailAsync(for: photos[idx], forceRefresh: true)
+        if refreshThumbnail {
+            loadThumbnailAsync(for: photos[idx], forceRefresh: true)
+        }
     }
 
     public func deletePhoto(_ item: PhotoItem) {
