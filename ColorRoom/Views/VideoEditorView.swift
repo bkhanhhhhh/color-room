@@ -1,5 +1,8 @@
 import SwiftUI
 import AVFoundation
+import CoreImage
+import CoreTransferable
+import Metal
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit

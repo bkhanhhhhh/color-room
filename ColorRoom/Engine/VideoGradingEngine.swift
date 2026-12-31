@@ -97,7 +97,7 @@ public final class VideoGradingEngine {
         let renderLock = NSLock()
         let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-        return AVVideoComposition(asset: asset) { request in
+        return AVVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
             let src = request.sourceImage
             let snap = state.snapshot()
 
@@ -141,7 +141,7 @@ public final class VideoGradingEngine {
             }
 
             request.finish(with: finalCI, context: pipeline.ciContext)
-        }
+        })
     }
 
     /// Exports graded & trimmed video to a temporary MP4 URL with live progress updates.
@@ -209,7 +209,11 @@ public final class VideoGradingEngine {
             }
         }
 
-        await session.export()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            session.exportAsynchronously {
+                continuation.resume()
+            }
+        }
         progressTask.cancel()
         onProgress(1.0)
 

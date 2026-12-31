@@ -18,13 +18,18 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen_pkg
+          cd /tmp/xcodegen_pkg/xcodegen && ./install.sh
+          xcodegen --version
 
       - name: Generate Xcode Project
         run: xcodegen generate
 
       - name: Build ColorRoom.app (Release, Unsigned for Sideload)
         run: |
+          set -o pipefail
           xcodebuild \
             -project ColorRoom.xcodeproj \
             -scheme ColorRoom \
@@ -35,7 +40,13 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            build
+            build 2>&1 | tee /tmp/xcodebuild.log || {
+              echo "=== XCODE BUILD ERRORS ==="
+              grep -E "error:" /tmp/xcodebuild.log | head -n 30 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 65
+            }
 
       - name: Package Unsigned .ipa
         run: |
