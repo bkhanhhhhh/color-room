@@ -21,12 +21,14 @@ public enum VideoExportQuality: String, CaseIterable, Identifiable {
     }
 }
 
-/// Thread-safe state box read on AVFoundation's background video compositor queue.
+/// Thread-safe state box read on AVFoundation's background video compositor queue
+/// and used for instant zero-latency paused frame grading.
 public final class VideoGradeState: @unchecked Sendable {
     private let lock = NSLock()
     private var _recipe: EditRecipe = EditRecipe()
     private var _isComparingBefore: Bool = false
     private var _cinemaLetterbox: Bool = false
+    private var _lastRawFrame: CIImage? = nil
 
     public init() {}
 
@@ -43,6 +45,19 @@ public final class VideoGradeState: @unchecked Sendable {
         let snap = (_recipe, _isComparingBefore, _cinemaLetterbox)
         lock.unlock()
         return snap
+    }
+
+    public func setLastRawFrame(_ image: CIImage) {
+        lock.lock()
+        _lastRawFrame = image
+        lock.unlock()
+    }
+
+    public func getLastRawFrame() -> CIImage? {
+        lock.lock()
+        let img = _lastRawFrame
+        lock.unlock()
+        return img
     }
 }
 
@@ -71,11 +86,11 @@ public final class VideoGradingEngine {
         return 0
     }
 
-    public static func generatePreviewThumbnail(from asset: AVAsset) async -> UIImage? {
+    public static func generatePreviewThumbnail(from asset: AVAsset, maxDimension: CGFloat = 260) async -> UIImage? {
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: 260, height: 260)
-        let time = CMTime(seconds: 0.2, preferredTimescale: 600)
+        gen.maximumSize = CGSize(width: maxDimension, height: maxDimension)
+        let time = CMTime(seconds: 0.05, preferredTimescale: 600)
         return await withCheckedContinuation { continuation in
             gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cgImage, _, _, _ in
                 if let cg = cgImage {
@@ -87,58 +102,115 @@ public final class VideoGradingEngine {
         }
     }
 
+    /// Single source of truth for grading any video frame (live playback, paused preview, or export).
+    public static func gradeFrame(
+        _ src: CIImage,
+        recipe: EditRecipe,
+        isComparingBefore: Bool,
+        cinemaLetterbox: Bool,
+        lutsDirectory: URL,
+        using pipeline: ColorPipeline
+    ) -> CIImage {
+        if isComparingBefore {
+            return src
+        }
+
+        let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let extent = src.extent
+        let origin = extent.origin
+        let normalizedSrc = (origin == .zero)
+            ? src
+            : src.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y))
+
+        var finalCI: CIImage
+        if let srcTex = pipeline.makeTexture(from: normalizedSrc),
+           let outTex = pipeline.render(sourceTexture: srcTex, recipe: recipe, lutsDirectory: lutsDirectory),
+           var ci = CIImage(mtlTexture: outTex, options: [.colorSpace: srgbSpace]) {
+            if origin != .zero {
+                ci = ci.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
+            }
+            finalCI = ci.cropped(to: extent)
+        } else {
+            finalCI = src
+        }
+
+        // Optional 2.39:1 Anamorphic Cinema Letterbox bars
+        if cinemaLetterbox && extent.width > 0 && extent.height > 0 {
+            let targetH = extent.width / 2.39
+            if extent.height > targetH + 4 {
+                let barH = (extent.height - targetH) / 2.0
+                let black = CIImage(color: .black)
+                let bottomBar = black.cropped(to: CGRect(x: extent.minX, y: extent.minY, width: extent.width, height: barH))
+                let topBar = black.cropped(to: CGRect(x: extent.minX, y: extent.maxY - barH, width: extent.width, height: barH))
+                finalCI = topBar.composited(over: bottomBar.composited(over: finalCI)).cropped(to: extent)
+            }
+        }
+
+        return finalCI
+    }
+
+    /// Instant Metal render of the currently paused video frame (zero AVPlayer seek lag).
+    public static func renderPausedPreview(
+        state: VideoGradeState,
+        lutsDirectory: URL,
+        using pipeline: ColorPipeline
+    ) -> UIImage? {
+        guard let rawFrame = state.getLastRawFrame() else { return nil }
+        let snap = state.snapshot()
+
+        // Downscale gently for instant 60fps paused preview if source is 4K
+        let maxPreviewDim: CGFloat = 1280
+        let extent = rawFrame.extent
+        let maxSide = max(extent.width, extent.height)
+        let workingFrame: CIImage
+        if maxSide > maxPreviewDim {
+            let scale = maxPreviewDim / maxSide
+            workingFrame = rawFrame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        } else {
+            workingFrame = rawFrame
+        }
+
+        let graded = gradeFrame(
+            workingFrame,
+            recipe: snap.recipe,
+            isComparingBefore: snap.isComparingBefore,
+            cinemaLetterbox: snap.cinemaLetterbox,
+            lutsDirectory: lutsDirectory,
+            using: pipeline
+        )
+        guard let cg = pipeline.ciContext.createCGImage(graded, from: graded.extent) else {
+            return nil
+        }
+        return UIImage(cgImage: cg)
+    }
+
     /// Creates a real-time Metal-powered AVVideoComposition for live playback & export.
     public static func makeVideoComposition(
         for asset: AVAsset,
         state: VideoGradeState,
-        lutsDirectory: URL
+        lutsDirectory: URL,
+        captureLastFrame: Bool = true
     ) -> AVVideoComposition? {
         guard let pipeline = ColorPipeline() else { return nil }
         let renderLock = NSLock()
-        let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
         return AVVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
             let src = request.sourceImage
+            if captureLastFrame {
+                state.setLastRawFrame(src)
+            }
             let snap = state.snapshot()
 
-            if snap.isComparingBefore {
-                request.finish(with: src, context: pipeline.ciContext)
-                return
-            }
-
-            let extent = src.extent
-            let origin = extent.origin
-            let normalizedSrc = (origin == .zero)
-                ? src
-                : src.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y))
-
             renderLock.lock()
-            let gradedCI: CIImage
-            if let srcTex = pipeline.makeTexture(from: normalizedSrc),
-               let outTex = pipeline.render(sourceTexture: srcTex, recipe: snap.recipe, lutsDirectory: lutsDirectory),
-               var ci = CIImage(mtlTexture: outTex, options: [.colorSpace: srgbSpace]) {
-                if origin != .zero {
-                    ci = ci.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
-                }
-                gradedCI = ci.cropped(to: extent)
-            } else {
-                gradedCI = src
-            }
+            let finalCI = gradeFrame(
+                src,
+                recipe: snap.recipe,
+                isComparingBefore: snap.isComparingBefore,
+                cinemaLetterbox: snap.cinemaLetterbox,
+                lutsDirectory: lutsDirectory,
+                using: pipeline
+            )
             renderLock.unlock()
-
-            var finalCI = gradedCI
-
-            // Optional 2.39:1 Anamorphic Cinema Letterbox bars
-            if snap.cinemaLetterbox && extent.width > 0 && extent.height > 0 {
-                let targetH = extent.width / 2.39
-                if extent.height > targetH + 4 {
-                    let barH = (extent.height - targetH) / 2.0
-                    let black = CIImage(color: .black)
-                    let bottomBar = black.cropped(to: CGRect(x: extent.minX, y: extent.minY, width: extent.width, height: barH))
-                    let topBar = black.cropped(to: CGRect(x: extent.minX, y: extent.maxY - barH, width: extent.width, height: barH))
-                    finalCI = topBar.composited(over: bottomBar.composited(over: finalCI)).cropped(to: extent)
-                }
-            }
 
             request.finish(with: finalCI, context: pipeline.ciContext)
         })
@@ -181,7 +253,12 @@ public final class VideoGradingEngine {
         let frozenState = VideoGradeState()
         frozenState.update(recipe: recipe, isComparingBefore: false, cinemaLetterbox: cinemaLetterbox)
 
-        guard let videoComp = makeVideoComposition(for: exportAsset, state: frozenState, lutsDirectory: lutsDirectory) else {
+        guard let videoComp = makeVideoComposition(
+            for: exportAsset,
+            state: frozenState,
+            lutsDirectory: lutsDirectory,
+            captureLastFrame: false
+        ) else {
             throw VideoGradingError.pipelineUnavailable
         }
 

@@ -240,6 +240,10 @@ public struct VideoEditorView: View {
     @State private var asset: AVURLAsset? = nil
     @State private var gradeState = VideoGradeState()
     @State private var timeObserver: Any? = nil
+    @State private var pausedPreviewImage: UIImage? = nil
+    @State private var previewPipeline: ColorPipeline? = nil
+    @State private var previewRenderGeneration: Int = 0
+    private let previewQueue = DispatchQueue(label: "com.colorroom.video.pausedPreview", qos: .userInteractive)
 
     @State private var recipe: EditRecipe = EditRecipe()
     @State private var isPlaying: Bool = false
@@ -411,18 +415,28 @@ public struct VideoEditorView: View {
     // MARK: - Video Canvas
     private var videoCanvas: some View {
         ZStack(alignment: .topTrailing) {
-            MetalVideoPlayerView(player: player)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    togglePlayback()
+            ZStack {
+                MetalVideoPlayerView(player: player)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if !isPlaying, let preview = pausedPreviewImage {
+                    Image(uiImage: preview)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(false)
                 }
-                .onLongPressGesture(minimumDuration: 0.12, maximumDistance: 40, pressing: { pressing in
-                    if isComparingBefore != pressing {
-                        isComparingBefore = pressing
-                        if pressing { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                    }
-                }, perform: {})
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                togglePlayback()
+            }
+            .onLongPressGesture(minimumDuration: 0.12, maximumDistance: 40, pressing: { pressing in
+                if isComparingBefore != pressing {
+                    isComparingBefore = pressing
+                    if pressing { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                }
+            }, perform: {})
 
             if isComparingBefore {
                 Text("TRƯỚC (GIỮ)")
@@ -469,6 +483,7 @@ public struct VideoEditorView: View {
                 value: Binding(
                     get: { currentTime },
                     set: { newSec in
+                        pausedPreviewImage = nil
                         currentTime = newSec
                         let cm = CMTime(seconds: newSec, preferredTimescale: 600)
                         player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -603,6 +618,7 @@ public struct VideoEditorView: View {
                     format: "%.1fs",
                     displayMultiplier: 1,
                     onEditingChanged: { _ in
+                        pausedPreviewImage = nil
                         if trimEnd <= trimStart + 0.1 {
                             trimEnd = min(Float(duration), trimStart + 0.2)
                         }
@@ -708,6 +724,7 @@ public struct VideoEditorView: View {
     private func setupPlayer() {
         let urlAsset = AVURLAsset(url: videoURL)
         self.asset = urlAsset
+        self.previewPipeline = ColorPipeline()
         let item = AVPlayerItem(asset: urlAsset)
 
         gradeState.update(recipe: recipe, isComparingBefore: isComparingBefore, cinemaLetterbox: cinemaLetterbox)
@@ -742,7 +759,10 @@ public struct VideoEditorView: View {
                 trimStart = 0
                 trimEnd = Float(duration)
             }
-            if let thumb = await VideoGradingEngine.generatePreviewThumbnail(from: urlAsset) {
+            if let thumb = await VideoGradingEngine.generatePreviewThumbnail(from: urlAsset, maxDimension: 1280) {
+                if gradeState.getLastRawFrame() == nil, let cg = thumb.cgImage {
+                    gradeState.setLastRawFrame(CIImage(cgImage: cg))
+                }
                 await MainActor.run {
                     originalThumb = thumb
                 }
@@ -764,7 +784,9 @@ public struct VideoEditorView: View {
         if isPlaying {
             player.pause()
             isPlaying = false
+            refreshPausedPreview()
         } else {
+            pausedPreviewImage = nil
             if currentTime >= Double(trimEnd) - 0.05 || currentTime < Double(trimStart) {
                 let startCM = CMTime(seconds: Double(trimStart), preferredTimescale: 600)
                 player.seek(to: startCM, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -777,8 +799,28 @@ public struct VideoEditorView: View {
     private func syncGradeAndRefresh() {
         gradeState.update(recipe: recipe, isComparingBefore: isComparingBefore, cinemaLetterbox: cinemaLetterbox)
         if !isPlaying {
-            let cur = player.currentTime()
-            player.seek(to: cur, toleranceBefore: .zero, toleranceAfter: .zero)
+            refreshPausedPreview()
+        }
+    }
+
+    private func refreshPausedPreview() {
+        guard let pipe = previewPipeline else { return }
+        previewRenderGeneration &+= 1
+        let gen = previewRenderGeneration
+        let state = gradeState
+        let lutsDir = store.lutsDir
+
+        previewQueue.async {
+            guard let img = VideoGradingEngine.renderPausedPreview(
+                state: state,
+                lutsDirectory: lutsDir,
+                using: pipe
+            ) else { return }
+            DispatchQueue.main.async {
+                if gen == previewRenderGeneration && !isPlaying {
+                    pausedPreviewImage = img
+                }
+            }
         }
     }
 
@@ -789,7 +831,10 @@ public struct VideoEditorView: View {
 
         Task.detached(priority: .utility) {
             guard let pipe = ColorPipeline() else { return }
-            let ci = CIImage(cgImage: cg)
+            let rawCI = CIImage(cgImage: cg)
+            let maxSide = max(rawCI.extent.width, rawCI.extent.height)
+            let scale = min(1.0, 200.0 / max(1.0, maxSide))
+            let ci = scale < 1.0 ? rawCI.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : rawCI
             guard let srcTex = pipe.makeTexture(from: ci) else { return }
 
             var results: [String: UIImage] = [:]
