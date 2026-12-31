@@ -248,7 +248,7 @@ public struct EditorView: View {
             Spacer()
 
             // Floating Glass Action Cluster
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Button { performUndo() } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14, weight: .medium))
@@ -262,6 +262,15 @@ public struct EditorView: View {
                         .foregroundColor(redoStack.isEmpty ? .white.opacity(0.28) : .white)
                 }
                 .disabled(redoStack.isEmpty)
+
+                Button {
+                    resetAllToOriginal()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(recipe == EditRecipe() ? .white.opacity(0.28) : LiquidTheme.crimsonSoft)
+                }
+                .disabled(recipe == EditRecipe())
 
                 Button {
                     withAnimation(LiquidTheme.springSnappy) { isSplitCompare.toggle() }
@@ -325,11 +334,9 @@ public struct EditorView: View {
                     }
                     Divider()
                     Button(role: .destructive) {
-                        pushUndo()
-                        withAnimation(LiquidTheme.springSnappy) { recipe.reset() }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        resetAllToOriginal()
                     } label: {
-                        Label("Đặt lại ảnh gốc", systemImage: "arrow.counterclockwise")
+                        Label("Đặt lại toàn bộ về ảnh gốc", systemImage: "arrow.counterclockwise")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -1063,6 +1070,23 @@ public struct EditorView: View {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(recipe)
         withAnimation(LiquidTheme.springSnappy) { recipe = next }
+    }
+
+    private func resetAllToOriginal() {
+        guard recipe != EditRecipe() else { return }
+        pushUndo()
+        withAnimation(LiquidTheme.springSnappy) {
+            recipe.reset()
+            activeStrokePoints = []
+            isSplitCompare = false
+            isHoldingBefore = false
+            zoomScale = 1.0
+            lastZoomScale = 1.0
+            panOffset = .zero
+            lastPanOffset = .zero
+        }
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        showToast("Đã khôi phục toàn bộ về ảnh gốc")
     }
 
     private func aspectFitSize(aspect: CGFloat, in container: CGSize) -> CGSize {
