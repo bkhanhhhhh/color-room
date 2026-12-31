@@ -25,122 +25,89 @@ public struct PickedMovieFile: Transferable {
     }
 }
 
-private struct IdentifiableURL: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
-// MARK: - Video Tab View (Entry point in MainTabView)
+// MARK: - Video Tab View (Saved Video Projects Library + Auto-Save)
 public struct VideoStudioTabView: View {
     @EnvironmentObject private var store: LibraryStore
     @State private var pickerItem: PhotosPickerItem? = nil
     @State private var showFileImporter = false
     @State private var isLoadingVideo = false
-    @State private var activeVideo: IdentifiableURL? = nil
+    @State private var activeVideo: VideoItem? = nil
     @State private var errorMessage: String? = nil
     @State private var pulse = false
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
 
     public var body: some View {
         NavigationStack {
             ZStack {
-                DarkroomAmbientMotionView(intensity: 1.05)
+                DarkroomAmbientMotionView(intensity: store.videos.isEmpty ? 1.05 : 0.65)
 
-                VStack(spacing: 22) {
-                    ZStack {
-                        Circle()
-                            .fill(LiquidTheme.crimson.opacity(0.30))
-                            .frame(width: 132, height: 132)
-                            .blur(radius: 26)
-                            .scaleEffect(pulse ? 1.08 : 0.94)
-
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: 92, height: 92)
-                            .overlay(
-                                Image(systemName: "film.stack")
-                                    .font(.system(size: 36, weight: .medium))
-                                    .foregroundColor(.white)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                    .stroke(
-                                        LinearGradient(
-                                            colors: [.white.opacity(0.42), .white.opacity(0.08)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        ),
-                                        lineWidth: 1.0
-                                    )
-                            )
-                            .shadow(color: Color.black.opacity(0.6), radius: 18, x: 0, y: 8)
-                    }
-                    .onAppear {
-                        withAnimation(.easeInOut(duration: 3.0).repeatForever(autoreverses: true)) {
-                            pulse = true
+                if store.videos.isEmpty {
+                    emptyVideoState
+                } else {
+                    ZStack(alignment: .bottom) {
+                        ScrollView {
+                            LazyVGrid(columns: columns, spacing: 10) {
+                                ForEach(store.videos) { item in
+                                    videoCard(item)
+                                        .onTapGesture {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            activeVideo = item
+                                        }
+                                        .contextMenu {
+                                            Button(role: .destructive) {
+                                                withAnimation(LiquidTheme.springSnappy) {
+                                                    store.deleteVideo(item)
+                                                }
+                                            } label: {
+                                                Label("Xóa dự án video", systemImage: "trash")
+                                            }
+                                        }
+                                }
+                            }
+                            .padding(12)
                         }
-                    }
 
-                    VStack(spacing: 6) {
-                        Text("Cinema Video")
-                            .font(.system(size: 24, weight: .semibold, design: .rounded))
-                            .tracking(0.6)
-                            .foregroundColor(.white)
-
-                        Text("Chỉnh màu phim 35mm, Halation & Cinema 2.39 thời gian thực.")
-                            .font(.system(size: 13.5, weight: .regular))
-                            .foregroundColor(.white.opacity(0.62))
-                            .multilineTextAlignment(.center)
+                        if isLoadingVideo {
+                            HStack(spacing: 10) {
+                                ProgressView().tint(.white)
+                                Text("Đang lưu video vào ColorRoom...")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
                             .padding(.horizontal, 16)
-                    }
-
-                    if isLoadingVideo {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(.white)
-                            Text("Đang nạp video vào phòng tối...")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(.white.opacity(0.85))
+                            .padding(.vertical, 10)
+                            .liquidGlassCapsule(highlighted: true)
+                            .padding(.bottom, 16)
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
-                        .liquidGlassCapsule()
-                    } else {
-                        HStack(spacing: 12) {
-                            PhotosPicker(selection: $pickerItem, matching: .videos) {
-                                Label("Chọn Video", systemImage: "video.badge.plus")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 12)
-                                    .liquidGlassCapsule(highlighted: true)
-                            }
-                            .buttonStyle(LiquidPressButtonStyle())
-
-                            Button {
-                                showFileImporter = true
-                            } label: {
-                                Label("Mở file", systemImage: "folder")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 12)
-                                    .liquidGlassCapsule()
-                            }
-                            .buttonStyle(LiquidPressButtonStyle())
-                        }
-                        .padding(.top, 4)
-                    }
-
-                    if let err = errorMessage {
-                        Text(err)
-                            .font(.caption)
-                            .foregroundColor(LiquidTheme.crimsonSoft)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
                     }
                 }
-                .padding(.horizontal, 24)
             }
             .navigationTitle("Video")
+            .toolbar {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    PhotosPicker(selection: $pickerItem, matching: .videos) {
+                        Image(systemName: "video.badge.plus")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .liquidGlassCapsule(highlighted: true)
+                    }
+
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .liquidGlassCapsule()
+                    }
+                }
+            }
             .onChange(of: pickerItem) { newItem in
                 guard let newItem else { return }
                 isLoadingVideo = true
@@ -154,8 +121,14 @@ public struct VideoStudioTabView: View {
                     }
                     do {
                         if let movie = try await newItem.loadTransferable(type: PickedMovieFile.self) {
+                            let imported = await store.importVideoURL(movie.url, originalName: "Video_\(Int(Date().timeIntervalSince1970)).mov")
+                            try? FileManager.default.removeItem(at: movie.url)
                             await MainActor.run {
-                                activeVideo = IdentifiableURL(url: movie.url)
+                                if let imported {
+                                    activeVideo = imported
+                                } else {
+                                    errorMessage = "Không thể lưu video vào thư viện."
+                                }
                             }
                         } else {
                             await MainActor.run {
@@ -175,24 +148,194 @@ public struct VideoStudioTabView: View {
                 allowsMultipleSelection: false
             ) { result in
                 if case .success(let urls) = result, let srcURL = urls.first {
-                    let accessed = srcURL.startAccessingSecurityScopedResource()
-                    let ext = srcURL.pathExtension.isEmpty ? "mov" : srcURL.pathExtension
-                    let dest = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("ImportedVideo_\(UUID().uuidString).\(ext)")
-                    try? FileManager.default.removeItem(at: dest)
-                    if (try? FileManager.default.copyItem(at: srcURL, to: dest)) != nil {
-                        activeVideo = IdentifiableURL(url: dest)
-                    } else {
-                        errorMessage = "Không thể sao chép file video."
+                    isLoadingVideo = true
+                    errorMessage = nil
+                    Task {
+                        let accessed = srcURL.startAccessingSecurityScopedResource()
+                        let imported = await store.importVideoURL(srcURL, originalName: srcURL.lastPathComponent)
+                        if accessed { srcURL.stopAccessingSecurityScopedResource() }
+                        await MainActor.run {
+                            isLoadingVideo = false
+                            if let imported {
+                                activeVideo = imported
+                            } else {
+                                errorMessage = "Không thể sao chép file video."
+                            }
+                        }
                     }
-                    if accessed { srcURL.stopAccessingSecurityScopedResource() }
                 }
             }
             .fullScreenCover(item: $activeVideo) { item in
-                VideoEditorView(videoURL: item.url)
+                VideoEditorView(videoItem: item)
                     .environmentObject(store)
             }
         }
+    }
+
+    private func videoCard(_ item: VideoItem) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            if let thumb = store.videoThumbnails[item.id] {
+                Image(uiImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 158, maxHeight: 158)
+                    .clipped()
+            } else {
+                Rectangle()
+                    .fill(Color.white.opacity(0.06))
+                    .frame(height: 158)
+                    .overlay(ProgressView().tint(.gray))
+            }
+
+            // Subtle dark bottom gradient for readability
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.72)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    if let film = item.recipe.filmSimulationName {
+                        Text(film)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.ultraThinMaterial)
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                    }
+                    if item.cinemaLetterbox {
+                        Text("2.39")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(LiquidTheme.crimson.opacity(0.85))
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                    }
+                    Spacer()
+                }
+                Spacer()
+                HStack {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9))
+                        .foregroundColor(.white.opacity(0.85))
+                    Text(item.formattedDuration)
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text("Tự lưu")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.65))
+                }
+            }
+            .padding(8)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.7)
+        )
+        .shadow(color: Color.black.opacity(0.45), radius: 10, x: 0, y: 5)
+    }
+
+    private var emptyVideoState: some View {
+        VStack(spacing: 22) {
+            ZStack {
+                Circle()
+                    .fill(LiquidTheme.crimson.opacity(0.30))
+                    .frame(width: 132, height: 132)
+                    .blur(radius: 26)
+                    .scaleEffect(pulse ? 1.08 : 0.94)
+
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                    .frame(width: 92, height: 92)
+                    .overlay(
+                        Image(systemName: "film.stack")
+                            .font(.system(size: 36, weight: .medium))
+                            .foregroundColor(.white)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.42), .white.opacity(0.08)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.0
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(0.6), radius: 18, x: 0, y: 8)
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 3.0).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
+
+            VStack(spacing: 6) {
+                Text("Cinema Video")
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundColor(.white)
+
+                Text("Chỉnh màu phim 35mm, tự động lưu dự án để chỉnh tiếp bất cứ lúc nào.")
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundColor(.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+            }
+
+            if isLoadingVideo {
+                HStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    Text("Đang nạp video vào phòng tối...")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .liquidGlassCapsule()
+            } else {
+                HStack(spacing: 12) {
+                    PhotosPicker(selection: $pickerItem, matching: .videos) {
+                        Label("Chọn Video", systemImage: "video.badge.plus")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .liquidGlassCapsule(highlighted: true)
+                    }
+                    .buttonStyle(LiquidPressButtonStyle())
+
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("Mở file", systemImage: "folder")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .liquidGlassCapsule()
+                    }
+                    .buttonStyle(LiquidPressButtonStyle())
+                }
+                .padding(.top, 4)
+            }
+
+            if let err = errorMessage {
+                Text(err)
+                    .font(.caption)
+                    .foregroundColor(LiquidTheme.crimsonSoft)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+        }
+        .padding(.horizontal, 24)
     }
 }
 
@@ -234,7 +377,7 @@ public struct VideoEditorView: View {
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
-    public let videoURL: URL
+    public let videoItem: VideoItem
 
     @State private var player: AVPlayer = AVPlayer()
     @State private var asset: AVURLAsset? = nil
@@ -245,16 +388,27 @@ public struct VideoEditorView: View {
     @State private var previewRenderGeneration: Int = 0
     private let previewQueue = DispatchQueue(label: "com.colorroom.video.pausedPreview", qos: .userInteractive)
 
-    @State private var recipe: EditRecipe = EditRecipe()
+    @State private var recipe: EditRecipe
     @State private var isPlaying: Bool = false
     @State private var currentTime: Double = 0
-    @State private var duration: Double = 1
-    @State private var trimStart: Float = 0
-    @State private var trimEnd: Float = 1
-    @State private var muteAudio: Bool = false
-    @State private var cinemaLetterbox: Bool = false
+    @State private var duration: Double
+    @State private var trimStart: Float
+    @State private var trimEnd: Float
+    @State private var muteAudio: Bool
+    @State private var cinemaLetterbox: Bool
     @State private var isComparingBefore: Bool = false
-    @State private var exportQuality: VideoExportQuality = .original
+    @State private var exportQuality: VideoExportQuality
+
+    public init(videoItem: VideoItem) {
+        self.videoItem = videoItem
+        self._recipe = State(initialValue: videoItem.recipe)
+        self._duration = State(initialValue: max(0.2, videoItem.duration))
+        self._trimStart = State(initialValue: Float(videoItem.trimStart))
+        self._trimEnd = State(initialValue: Float(videoItem.trimEnd))
+        self._muteAudio = State(initialValue: videoItem.muteAudio)
+        self._cinemaLetterbox = State(initialValue: videoItem.cinemaLetterbox)
+        self._exportQuality = State(initialValue: VideoExportQuality(rawValue: videoItem.exportQualityRaw) ?? .original)
+    }
 
     @State private var activeTab: VideoEditorTab = .film
     @State private var adjustGroup: VideoAdjustGroup = .light
@@ -304,10 +458,22 @@ public struct VideoEditorView: View {
         .preferredColorScheme(.dark)
         .onAppear { setupPlayer() }
         .onDisappear { teardownPlayer() }
-        .onChange(of: recipe) { _ in syncGradeAndRefresh() }
-        .onChange(of: cinemaLetterbox) { _ in syncGradeAndRefresh() }
+        .onChange(of: recipe) { _ in
+            syncGradeAndRefresh()
+            persistVideoState(refreshThumbnail: false)
+        }
+        .onChange(of: cinemaLetterbox) { _ in
+            syncGradeAndRefresh()
+            persistVideoState(refreshThumbnail: false)
+        }
         .onChange(of: isComparingBefore) { _ in syncGradeAndRefresh() }
-        .onChange(of: muteAudio) { muted in player.isMuted = muted }
+        .onChange(of: muteAudio) { muted in
+            player.isMuted = muted
+            persistVideoState(refreshThumbnail: false)
+        }
+        .onChange(of: trimStart) { _ in persistVideoState(refreshThumbnail: false) }
+        .onChange(of: trimEnd) { _ in persistVideoState(refreshThumbnail: false) }
+        .onChange(of: exportQuality) { _ in persistVideoState(refreshThumbnail: false) }
         .alert("Lưu Preset Màu", isPresented: $showSavePresetAlert) {
             TextField("Tên preset...", text: $newPresetName)
             Button("Lưu") {
@@ -722,7 +888,8 @@ public struct VideoEditorView: View {
 
     // MARK: - Player Lifecycle & Grading Sync
     private func setupPlayer() {
-        let urlAsset = AVURLAsset(url: videoURL)
+        let resolvedURL = store.videoURL(for: videoItem)
+        let urlAsset = AVURLAsset(url: resolvedURL)
         self.asset = urlAsset
         self.previewPipeline = ColorPipeline()
         let item = AVPlayerItem(asset: urlAsset)
@@ -755,9 +922,15 @@ public struct VideoEditorView: View {
         Task {
             let dur = await VideoGradingEngine.loadDuration(of: urlAsset)
             await MainActor.run {
-                duration = max(0.2, dur)
-                trimStart = 0
-                trimEnd = Float(duration)
+                let validDur = max(0.2, dur)
+                duration = validDur
+                if trimEnd <= 0.1 || Double(trimEnd) > validDur {
+                    trimEnd = Float(validDur)
+                }
+                if trimStart > 0.05 {
+                    let startCM = CMTime(seconds: Double(trimStart), preferredTimescale: 600)
+                    player.seek(to: startCM, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
             }
             if let thumb = await VideoGradingEngine.generatePreviewThumbnail(from: urlAsset, maxDimension: 1280) {
                 if gradeState.getLastRawFrame() == nil, let cg = thumb.cgImage {
@@ -765,6 +938,7 @@ public struct VideoEditorView: View {
                 }
                 await MainActor.run {
                     originalThumb = thumb
+                    refreshPausedPreview()
                 }
                 generateFilmThumbnails(from: thumb)
             }
@@ -778,6 +952,19 @@ public struct VideoEditorView: View {
             player.removeTimeObserver(obs)
             timeObserver = nil
         }
+        persistVideoState(refreshThumbnail: true)
+    }
+
+    private func persistVideoState(refreshThumbnail: Bool) {
+        var updated = videoItem
+        updated.duration = duration
+        updated.recipe = recipe
+        updated.trimStart = Double(trimStart)
+        updated.trimEnd = Double(trimEnd)
+        updated.muteAudio = muteAudio
+        updated.cinemaLetterbox = cinemaLetterbox
+        updated.exportQualityRaw = exportQuality.rawValue
+        store.updateVideo(updated, refreshThumbnail: refreshThumbnail)
     }
 
     private func togglePlayback() {
