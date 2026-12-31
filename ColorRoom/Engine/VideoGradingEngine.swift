@@ -153,13 +153,13 @@ public final class VideoGradingEngine {
     public static func renderPausedPreview(
         state: VideoGradeState,
         lutsDirectory: URL,
-        using pipeline: ColorPipeline
+        using pipeline: ColorPipeline,
+        maxPreviewDim: CGFloat = 840
     ) -> UIImage? {
         guard let rawFrame = state.getLastRawFrame() else { return nil }
         let snap = state.snapshot()
 
         // Downscale gently for instant 60fps paused preview if source is 4K
-        let maxPreviewDim: CGFloat = 1280
         let extent = rawFrame.extent
         let maxSide = max(extent.width, extent.height)
         let workingFrame: CIImage

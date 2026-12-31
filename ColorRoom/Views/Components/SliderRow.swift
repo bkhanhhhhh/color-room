@@ -267,9 +267,9 @@ private struct HorizontalSliderPanOverlay: UIViewRepresentable {
                 return true
             }
             let velocity = pan.velocity(in: view)
-            // Engage smoothly on any horizontal or gentle diagonal drag;
-            // only yield to parent ScrollView when clearly scrolling vertically.
-            return abs(velocity.x) >= abs(velocity.y) * 0.92
+            // Engage effortlessly on horizontal or gentle diagonal drags;
+            // yield to parent ScrollView when clearly scrolling vertically.
+            return abs(velocity.x) >= abs(velocity.y) * 0.75
         }
 
         @objc func handlePan(_ pan: UIPanGestureRecognizer) {

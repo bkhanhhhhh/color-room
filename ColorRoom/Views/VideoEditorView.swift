@@ -385,8 +385,9 @@ public struct VideoEditorView: View {
     @State private var timeObserver: Any? = nil
     @State private var pausedPreviewImage: UIImage? = nil
     @State private var previewPipeline: ColorPipeline? = nil
-    @State private var previewRenderGeneration: Int = 0
-    private let previewQueue = DispatchQueue(label: "com.colorroom.video.pausedPreview", qos: .userInteractive)
+    @State private var saveDebounceTask: Task<Void, Never>? = nil
+    @State private var highResRefineTask: Task<Void, Never>? = nil
+    private let previewCoalescer = RenderCoalescer(label: "com.colorroom.video.pausedPreview", qos: .userInteractive)
 
     @State private var recipe: EditRecipe
     @State private var isPlaying: Bool = false
@@ -460,20 +461,20 @@ public struct VideoEditorView: View {
         .onDisappear { teardownPlayer() }
         .onChange(of: recipe) { _ in
             syncGradeAndRefresh()
-            persistVideoState(refreshThumbnail: false)
+            scheduleDebouncedSave()
         }
         .onChange(of: cinemaLetterbox) { _ in
             syncGradeAndRefresh()
-            persistVideoState(refreshThumbnail: false)
+            scheduleDebouncedSave()
         }
         .onChange(of: isComparingBefore) { _ in syncGradeAndRefresh() }
         .onChange(of: muteAudio) { muted in
             player.isMuted = muted
-            persistVideoState(refreshThumbnail: false)
+            scheduleDebouncedSave()
         }
-        .onChange(of: trimStart) { _ in persistVideoState(refreshThumbnail: false) }
-        .onChange(of: trimEnd) { _ in persistVideoState(refreshThumbnail: false) }
-        .onChange(of: exportQuality) { _ in persistVideoState(refreshThumbnail: false) }
+        .onChange(of: trimStart) { _ in scheduleDebouncedSave() }
+        .onChange(of: trimEnd) { _ in scheduleDebouncedSave() }
+        .onChange(of: exportQuality) { _ in scheduleDebouncedSave() }
         .alert("Lưu Preset Màu", isPresented: $showSavePresetAlert) {
             TextField("Tên preset...", text: $newPresetName)
             Button("Lưu") {
@@ -946,6 +947,8 @@ public struct VideoEditorView: View {
     }
 
     private func teardownPlayer() {
+        saveDebounceTask?.cancel()
+        highResRefineTask?.cancel()
         player.pause()
         isPlaying = false
         if let obs = timeObserver {
@@ -953,6 +956,17 @@ public struct VideoEditorView: View {
             timeObserver = nil
         }
         persistVideoState(refreshThumbnail: true)
+    }
+
+    private func scheduleDebouncedSave() {
+        saveDebounceTask?.cancel()
+        saveDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                persistVideoState(refreshThumbnail: false)
+            }
+        }
     }
 
     private func persistVideoState(refreshThumbnail: Bool) {
@@ -986,25 +1000,35 @@ public struct VideoEditorView: View {
     private func syncGradeAndRefresh() {
         gradeState.update(recipe: recipe, isComparingBefore: isComparingBefore, cinemaLetterbox: cinemaLetterbox)
         if !isPlaying {
-            refreshPausedPreview()
+            refreshPausedPreview(highRes: false)
+            highResRefineTask?.cancel()
+            highResRefineTask = Task {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    if !isPlaying {
+                        refreshPausedPreview(highRes: true)
+                    }
+                }
+            }
         }
     }
 
-    private func refreshPausedPreview() {
+    private func refreshPausedPreview(highRes: Bool = true) {
         guard let pipe = previewPipeline else { return }
-        previewRenderGeneration &+= 1
-        let gen = previewRenderGeneration
         let state = gradeState
         let lutsDir = store.lutsDir
+        let maxDim: CGFloat = highRes ? 1280 : 840
 
-        previewQueue.async {
+        previewCoalescer.schedule {
             guard let img = VideoGradingEngine.renderPausedPreview(
                 state: state,
                 lutsDirectory: lutsDir,
-                using: pipe
+                using: pipe,
+                maxPreviewDim: maxDim
             ) else { return }
             DispatchQueue.main.async {
-                if gen == previewRenderGeneration && !isPlaying {
+                if !isPlaying {
                     pausedPreviewImage = img
                 }
             }

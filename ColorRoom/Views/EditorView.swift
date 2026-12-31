@@ -71,8 +71,9 @@ public struct EditorView: View {
     @State private var showLUTImporter: Bool = false
     @State private var toastMessage: String? = nil
     @State private var saveDebounceTask: Task<Void, Never>? = nil
-    @State private var renderGeneration: Int = 0
-    private let renderQueue = DispatchQueue(label: "com.colorroom.editor.render", qos: .userInteractive)
+    @State private var highResRefineTask: Task<Void, Never>? = nil
+    @State private var interactiveTexture: MTLTexture? = nil
+    private let renderCoalescer = RenderCoalescer(label: "com.colorroom.editor.render", qos: .userInteractive)
 
     // Render state
     @State private var pipeline: ColorPipeline? = ColorPipeline()
@@ -128,10 +129,20 @@ public struct EditorView: View {
         }
         .onDisappear {
             saveDebounceTask?.cancel()
+            highResRefineTask?.cancel()
             store.updateRecipe(recipe, for: photo.id, refreshThumbnail: true)
         }
         .onChange(of: recipe) { newRecipe in
-            renderPreview()
+            // Fast 860px interactive render for silky 60fps continuous slider updates
+            renderPreview(highRes: false)
+            highResRefineTask?.cancel()
+            highResRefineTask = Task {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    renderPreview(highRes: true)
+                }
+            }
             saveDebounceTask?.cancel()
             saveDebounceTask = Task {
                 try? await Task.sleep(nanoseconds: 450_000_000)
@@ -884,18 +895,30 @@ public struct EditorView: View {
                   let origCG = pipe.makeCGImage(from: tex, crop: CropSettings()) else {
                 return
             }
+            // Build fast 860px interactive texture (3.5x fewer pixels for 60fps live slider scrubbing)
+            let longest = max(ci.extent.width, ci.extent.height)
+            let fastCI: CIImage
+            if longest > 860 {
+                let s = 860.0 / longest
+                fastCI = ci.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            } else {
+                fastCI = ci
+            }
+            let fastTex = pipe.makeTexture(from: fastCI)
             let origUI = UIImage(cgImage: origCG)
             DispatchQueue.main.async {
                 self.sourceCI = ci
                 self.sourceTexture = tex
+                self.interactiveTexture = fastTex ?? tex
                 self.originalPreviewImage = origUI
-                self.renderPreview()
+                self.renderPreview(highRes: true)
             }
 
-            // Generate tiny 150px live preview thumbnails for all Film Simulations
-            if let smallCI = RAWLoader.loadCIImage(from: url, rawSettings: rawCfg, maxDimension: 150),
-               let smallTex = pipe.makeTexture(from: smallCI),
-               let smallOrigCG = pipe.makeCGImage(from: smallTex, crop: CropSettings()) {
+            // Generate tiny 150px live preview thumbnails on a dedicated pipeline (zero thread contention)
+            if let thumbPipe = ColorPipeline(),
+               let smallCI = RAWLoader.loadCIImage(from: url, rawSettings: rawCfg, maxDimension: 150),
+               let smallTex = thumbPipe.makeTexture(from: smallCI),
+               let smallOrigCG = thumbPipe.makeCGImage(from: smallTex, crop: CropSettings()) {
                 let smallOrigUI = UIImage(cgImage: smallOrigCG)
                 DispatchQueue.main.async {
                     self.originalThumb = smallOrigUI
@@ -905,11 +928,11 @@ public struct EditorView: View {
                     var previewRecipe = EditRecipe()
                     previewRecipe.filmSimulationName = preset.name
                     previewRecipe.filmIntensity = 1.0
-                    if let outTex = pipe.render(
+                    if let outTex = thumbPipe.render(
                         sourceTexture: smallTex,
                         recipe: previewRecipe,
                         lutsDirectory: lutsDir
-                    ), let cg = pipe.makeCGImage(from: outTex, crop: CropSettings()) {
+                    ), let cg = thumbPipe.makeCGImage(from: outTex, crop: CropSettings()) {
                         let thumbUI = UIImage(cgImage: cg)
                         DispatchQueue.main.async {
                             self.filmThumbnails[preset.name] = thumbUI
@@ -920,20 +943,18 @@ public struct EditorView: View {
         }
     }
 
-    private func renderPreview() {
-        guard let pipe = pipeline, let srcTex = sourceTexture else { return }
-        renderGeneration &+= 1
-        let gen = renderGeneration
+    private func renderPreview(highRes: Bool = true) {
+        guard let pipe = pipeline,
+              let srcTex = (highRes ? sourceTexture : (interactiveTexture ?? sourceTexture)) else { return }
         let currentRecipe = recipe
         let isCroppingNow = (selectedTab == .crop)
-        let computeHist = showHistogram
+        let computeHist = highRes && showHistogram
         let sMask = subjectMaskTexture
         let pMask = portraitMaskTexture
         let lutsDir = store.lutsDir
         let meta = photo.metadata
 
-        renderQueue.async {
-            // Skip stale intermediate drag frames for 60-120fps silky slider response
+        renderCoalescer.schedule {
             let healMask = currentRecipe.healStrokes.isEmpty
                 ? nil
                 : AIEngine.rasterizeHealMask(
@@ -970,10 +991,8 @@ public struct EditorView: View {
             let hist = computeHist ? HistogramCalculator.compute(from: rawCG) : nil
             let ui = UIImage(cgImage: finalCG)
             DispatchQueue.main.async {
-                if gen == self.renderGeneration {
-                    self.renderedImage = ui
-                    if let hist { self.histogram = hist }
-                }
+                self.renderedImage = ui
+                if let hist { self.histogram = hist }
             }
         }
     }

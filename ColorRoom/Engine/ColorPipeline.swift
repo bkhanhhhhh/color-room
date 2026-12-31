@@ -4,6 +4,47 @@ import MetalKit
 import CoreImage
 import UIKit
 
+/// Zero-backlog latest-only coalescer: guarantees 60fps live slider response by
+/// running at most one GPU frame at a time and dropping stale intermediate drag ticks.
+public final class RenderCoalescer: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let lock = NSLock()
+    private var isBusy = false
+    private var pendingWork: (() -> Void)? = nil
+
+    public init(label: String, qos: DispatchQoS = .userInteractive) {
+        self.queue = DispatchQueue(label: label, qos: qos)
+    }
+
+    public func schedule(_ work: @escaping () -> Void) {
+        lock.lock()
+        if isBusy {
+            pendingWork = work
+            lock.unlock()
+            return
+        }
+        isBusy = true
+        lock.unlock()
+        dispatch(work)
+    }
+
+    private func dispatch(_ work: @escaping () -> Void) {
+        queue.async { [weak self] in
+            work()
+            guard let self else { return }
+            self.lock.lock()
+            if let next = self.pendingWork {
+                self.pendingWork = nil
+                self.lock.unlock()
+                self.dispatch(next)
+            } else {
+                self.isBusy = false
+                self.lock.unlock()
+            }
+        }
+    }
+}
+
 public final class ColorPipeline {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
@@ -20,6 +61,10 @@ public final class ColorPipeline {
     private var dummy3DTexture: MTLTexture
     private var curveTexture: MTLTexture
     private var lutCache: [String: MTLTexture] = [:]
+    private var cachedPing: MTLTexture? = nil
+    private var cachedPong: MTLTexture? = nil
+    private var cachedWidth: Int = 0
+    private var cachedHeight: Int = 0
 
     public init?() {
         guard let dev = MTLCreateSystemDefaultDevice(),
@@ -108,6 +153,21 @@ public final class ColorPipeline {
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         return texture
+    }
+
+    private func acquireScratchTextures(width: Int, height: Int) -> (MTLTexture, MTLTexture)? {
+        if cachedWidth == width, cachedHeight == height, let p1 = cachedPing, let p2 = cachedPong {
+            return (p1, p2)
+        }
+        guard let p1 = makeScratchTexture(width: width, height: height),
+              let p2 = makeScratchTexture(width: width, height: height) else {
+            return nil
+        }
+        cachedPing = p1
+        cachedPong = p2
+        cachedWidth = width
+        cachedHeight = height
+        return (p1, p2)
     }
 
     private func makeScratchTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba16Float) -> MTLTexture? {
@@ -203,11 +263,12 @@ public final class ColorPipeline {
         let w = sourceTexture.width
         let h = sourceTexture.height
 
-        guard var ping = makeScratchTexture(width: w, height: h),
-              var pong = makeScratchTexture(width: w, height: h),
+        guard let scratch = acquireScratchTextures(width: w, height: h),
               let cmdBuf = commandQueue.makeCommandBuffer() else {
             return nil
         }
+        var ping = scratch.0
+        var pong = scratch.1
 
         var currentInput: MTLTexture = sourceTexture
 
