@@ -1,14 +1,14 @@
 import Foundation
 
 public enum FilmBrand: String, CaseIterable, Codable, Identifiable {
-    case artistic = "Nghệ thuật"
+    case artistic = "Signature"
     case kodak = "Kodak 35mm"
     case fujifilm = "Fujifilm"
     case sony = "Sony"
     case canon = "Canon"
     case ricoh = "Ricoh"
     case sigma = "Sigma"
-    case mine = "Của tôi"
+    case mine = "My LUTs"
 
     public var id: String { rawValue }
 }
@@ -103,8 +103,20 @@ public struct ColorPreset: Codable, Identifiable, Equatable {
 
     // MARK: - Complete Film Simulation Catalog
     public static let builtInPresets: [ColorPreset] = [
-        // ==================== NGHỆ THUẬT (CLONED FILM MASTERPIECES) ====================
-        make("Áo Dài Crimson", .artistic) { r in
+        // ==================== SIGNATURE (CURATED FILM MASTERPIECES) ====================
+        make("Porcelain Blush", .artistic) { r in
+            // Silky luminous porcelain skin, pastel blush-pink silk highlights, deep burgundy velvet backdrop, whisper-soft Pro-Mist glow
+            r.exposure = 0.08; r.contrast = 0.08; r.highlights = -0.22; r.shadows = 0.16; r.blacks = 0.06
+            r.temperature = 0.06; r.tint = 0.07; r.vibrance = 0.10; r.saturation = -0.06
+            r.fade = 0.07; r.grain = 0.08; r.bloom = 0.18; r.halation = 0.08
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: -0.04, saturation: 0.16, luminance: -0.12)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.03, saturation: -0.10, luminance: 0.12)
+            r.hsl[HSLColorBand.magenta.rawValue] = HSLAdjustment(hue: -0.04, saturation: 0.08, luminance: 0.08)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.16, saturation: -0.24, luminance: -0.14)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.04, saturation: 0.06, luminance: 0.01)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.94, saturation: 0.09, luminance: 0.02)
+        },
+        make("Velvet Crimson", .artistic) { r in
             // Deep velvety crimson reds, porcelain rosy skin, dark emerald foliage, soft matte shadows
             r.exposure = 0.06; r.contrast = 0.16; r.highlights = -0.22; r.shadows = 0.14; r.blacks = -0.06
             r.temperature = 0.08; r.tint = 0.05; r.vibrance = 0.14; r.saturation = -0.06
@@ -115,6 +127,30 @@ public struct ColorPreset: Codable, Identifiable, Equatable {
             r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.08, saturation: 0.10, luminance: -0.06)
             r.colorGrading.shadows = ColorWheelValue(hue: 0.48, saturation: 0.14, luminance: -0.02)
             r.colorGrading.highlights = ColorWheelValue(hue: 0.06, saturation: 0.12, luminance: 0.02)
+        },
+        make("Velvet Flash 35", .artistic) { r in
+            // Nostalgic 35mm direct-flash film: creamy ivory highlights, glowing rosy-peach skin, deep mahogany-crimson drapes, soft matte fade
+            r.exposure = 0.06; r.contrast = 0.12; r.highlights = -0.16; r.shadows = 0.18; r.whites = 0.06; r.blacks = 0.08
+            r.temperature = 0.15; r.tint = 0.04; r.vibrance = 0.10; r.saturation = -0.08
+            r.fade = 0.13; r.grain = 0.22; r.bloom = 0.16; r.halation = 0.22
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: -0.03, saturation: 0.18, luminance: -0.14)
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.02, saturation: -0.06, luminance: 0.10)
+            r.hsl[HSLColorBand.yellow.rawValue] = HSLAdjustment(hue: -0.06, saturation: 0.12, luminance: 0.04)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.14, saturation: -0.22, luminance: -0.16)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.12, saturation: 0.10, luminance: 0.01)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.10, saturation: 0.14, luminance: 0.02)
+        },
+        make("Instax Soft", .artistic) { r in
+            // Dreamy Fujifilm Instax Mini instant film: lifted cool-minty teal shadows, pastel pearl skin, muted pine greens, soft instant-print fade
+            r.exposure = 0.08; r.contrast = 0.06; r.highlights = -0.24; r.shadows = 0.20; r.blacks = 0.12
+            r.temperature = 0.04; r.tint = 0.03; r.vibrance = 0.06; r.saturation = -0.14
+            r.fade = 0.17; r.grain = 0.15; r.bloom = 0.14
+            r.hsl[HSLColorBand.orange.rawValue] = HSLAdjustment(hue: -0.02, saturation: -0.08, luminance: 0.10)
+            r.hsl[HSLColorBand.green.rawValue] = HSLAdjustment(hue: 0.18, saturation: -0.26, luminance: -0.12)
+            r.hsl[HSLColorBand.blue.rawValue] = HSLAdjustment(hue: -0.14, saturation: -0.16, luminance: -0.04)
+            r.hsl[HSLColorBand.red.rawValue] = HSLAdjustment(hue: -0.02, saturation: 0.10, luminance: -0.06)
+            r.colorGrading.shadows = ColorWheelValue(hue: 0.48, saturation: 0.16, luminance: 0.02)
+            r.colorGrading.highlights = ColorWheelValue(hue: 0.08, saturation: 0.10, luminance: 0.01)
         },
         make("Alpine Emerald", .artistic) { r in
             // Misty slate peaks, deep pine-emerald forest, turquoise-jade water, warm golden autumn pines

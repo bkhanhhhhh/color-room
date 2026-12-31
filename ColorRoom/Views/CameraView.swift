@@ -12,7 +12,10 @@ public struct CameraView: View {
 
     private let quickFilms: [String?] = [
         nil,
-        "Áo Dài Crimson",
+        "Porcelain Blush",
+        "Velvet Crimson",
+        "Velvet Flash 35",
+        "Instax Soft",
         "Alpine Emerald",
         "Twilight Bloom",
         "Kodak Gold 200",
