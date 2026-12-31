@@ -15,6 +15,8 @@ public final class LibraryStore: ObservableObject {
     public let lutsDir: URL
     private let libraryFile: URL
     private let presetsFile: URL
+    private let thumbQueue = DispatchQueue(label: "com.colorroom.thumbnails", qos: .utility)
+    private var thumbPipeline: ColorPipeline? = nil
 
     public init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -139,6 +141,7 @@ public final class LibraryStore: ObservableObject {
         photos[idx].recipe = recipe
         photos[idx].modifiedAt = Date()
         saveLibrary()
+        loadThumbnailAsync(for: photos[idx], forceRefresh: true)
     }
 
     public func deletePhoto(_ item: PhotoItem) {
@@ -160,18 +163,36 @@ public final class LibraryStore: ObservableObject {
         savePresets()
     }
 
-    // MARK: - Thumbnail Loader
-    public func loadThumbnailAsync(for item: PhotoItem) {
-        if thumbnails[item.id] != nil { return }
+    // MARK: - Graded Thumbnail Loader
+    public func loadThumbnailAsync(for item: PhotoItem, forceRefresh: Bool = false) {
+        if !forceRefresh && thumbnails[item.id] != nil { return }
         let url = photoURL(for: item)
-        let rawSettings = item.recipe.raw
-        DispatchQueue.global(qos: .utility).async {
-            guard let ci = RAWLoader.loadCIImage(from: url, rawSettings: rawSettings, maxDimension: 360) else { return }
-            let ctx = CIContext(options: [.useSoftwareRenderer: false])
-            if let cg = ctx.createCGImage(ci, from: ci.extent) {
+        let recipe = item.recipe
+        let lutsDirectory = lutsDir
+        let itemID = item.id
+
+        thumbQueue.async { [weak self] in
+            guard let self else { return }
+            guard let ci = RAWLoader.loadCIImage(from: url, rawSettings: recipe.raw, maxDimension: 360) else { return }
+
+            if self.thumbPipeline == nil {
+                self.thumbPipeline = ColorPipeline()
+            }
+
+            let cgImage: CGImage?
+            if let pipe = self.thumbPipeline,
+               let srcTex = pipe.makeTexture(from: ci),
+               let outTex = pipe.render(sourceTexture: srcTex, recipe: recipe, lutsDirectory: lutsDirectory) {
+                cgImage = pipe.makeCGImage(from: outTex, crop: recipe.crop)
+            } else {
+                let ctx = CIContext(options: [.useSoftwareRenderer: false])
+                cgImage = ctx.createCGImage(ci, from: ci.extent)
+            }
+
+            if let cg = cgImage {
                 let uiImg = UIImage(cgImage: cg)
                 Task { @MainActor in
-                    self.thumbnails[item.id] = uiImg
+                    self.thumbnails[itemID] = uiImg
                 }
             }
         }

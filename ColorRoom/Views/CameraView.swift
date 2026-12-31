@@ -10,6 +10,12 @@ public struct CameraView: View {
     @State private var shutterFlash = false
     @State private var openCapturedPhoto: PhotoItem? = nil
 
+    // Tap-to-Focus & Pinch-to-Zoom state
+    @State private var focusPoint: CGPoint? = nil
+    @State private var focusPulse: Bool = false
+    @State private var baseZoomFactor: CGFloat = 1.0
+    @State private var cameraToast: String? = nil
+
     private let quickFilms: [String?] = [
         nil,
         "Porcelain Blush",
@@ -36,31 +42,90 @@ public struct CameraView: View {
             if camera.permissionDenied {
                 permissionView
             } else {
-                // 1. Live Film Metal Viewfinder
-                ZStack {
-                    if let img = camera.previewImage {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .ignoresSafeArea()
-                    } else {
-                        DarkroomAmbientMotionView(intensity: 0.7)
-                        ProgressView("Đang khởi động ColorRoom Camera...")
-                            .tint(LiquidTheme.crimsonSoft)
-                    }
+                // 1. Live Film Metal Viewfinder with Tap-to-Focus & Pinch-to-Zoom
+                GeometryReader { geo in
+                    ZStack {
+                        if let img = camera.previewImage {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        } else {
+                            DarkroomAmbientMotionView(intensity: 0.7)
+                            ProgressView("Đang khởi động ColorRoom Camera...")
+                                .tint(LiquidTheme.crimsonSoft)
+                        }
 
-                    if showGrid {
-                        ruleOfThirdsGrid
-                    }
+                        if showGrid {
+                            ruleOfThirdsGrid
+                        }
 
-                    if shutterFlash {
-                        Color.white.opacity(0.65).ignoresSafeArea()
+                        // Animated Focus Reticle
+                        if let pt = focusPoint {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(LiquidTheme.crimsonSoft, lineWidth: 1.6)
+                                .frame(width: focusPulse ? 62 : 82, height: focusPulse ? 62 : 82)
+                                .shadow(color: LiquidTheme.crimson.opacity(0.6), radius: 6)
+                                .position(pt)
+                                .allowsHitTesting(false)
+                                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: focusPulse)
+                        }
+
+                        if shutterFlash {
+                            Color.white.opacity(0.65)
+                        }
                     }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                let loc = value.location
+                                let norm = CGPoint(
+                                    x: loc.x / max(1, geo.size.width),
+                                    y: loc.y / max(1, geo.size.height)
+                                )
+                                camera.focusAndExpose(at: norm)
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                focusPoint = loc
+                                focusPulse = false
+                                DispatchQueue.main.async { focusPulse = true }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                                    if focusPoint == loc {
+                                        withAnimation(.easeOut(duration: 0.25)) {
+                                            focusPoint = nil
+                                        }
+                                    }
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                camera.setZoom(baseZoomFactor * val)
+                            }
+                            .onEnded { _ in
+                                baseZoomFactor = camera.zoomFactor
+                            }
+                    )
                 }
+                .ignoresSafeArea()
 
                 // 2. Floating Liquid Glass HUD
                 VStack {
                     topCameraBar
+
+                    if let toast = cameraToast {
+                        Text(toast)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .liquidGlassCapsule(highlighted: true)
+                            .padding(.top, 6)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
                     Spacer()
 
                     if showExposureSlider {
@@ -82,6 +147,17 @@ public struct CameraView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
 
+                    // Zoom indicator when pinched > 1.05x
+                    if camera.zoomFactor > 1.05 {
+                        Text(String(format: "%.1f×", camera.zoomFactor))
+                            .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .liquidGlassCapsule()
+                            .padding(.bottom, 4)
+                    }
+
                     // Lens Switcher (0.5x | 1x | 2.5x)
                     if !camera.useFrontCamera {
                         HStack(spacing: 6) {
@@ -89,6 +165,7 @@ public struct CameraView: View {
                                 let active = camera.selectedLens == lens
                                 Button {
                                     withAnimation(LiquidTheme.springSnappy) {
+                                        baseZoomFactor = 1.0
                                         camera.switchLens(lens)
                                     }
                                     UISelectionFeedbackGenerator().selectionChanged()
@@ -192,6 +269,7 @@ public struct CameraView: View {
 
                         // Flip Front/Back Camera
                         Button {
+                            baseZoomFactor = 1.0
                             camera.toggleFrontBack()
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         } label: {
@@ -221,7 +299,7 @@ public struct CameraView: View {
     }
 
     private var topCameraBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 switch camera.flashMode {
                 case .off: camera.flashMode = .auto
@@ -251,6 +329,21 @@ public struct CameraView: View {
 
             Spacer()
 
+            // Toggle Auto-Save Graded Film Photo straight to Apple Photos
+            Button {
+                withAnimation(LiquidTheme.springSnappy) {
+                    camera.autoSaveToPhotos.toggle()
+                }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                showCameraToast(camera.autoSaveToPhotos ? "Tự lưu ảnh màu vào Photos: BẬT" : "Chỉ lưu trong Thư viện ColorRoom")
+            } label: {
+                Image(systemName: "square.and.arrow.down.on.square")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(camera.autoSaveToPhotos ? LiquidTheme.crimsonSoft : .white)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassCapsule(highlighted: camera.autoSaveToPhotos)
+            }
+
             Button {
                 withAnimation(LiquidTheme.springSnappy) { showExposureSlider.toggle() }
             } label: {
@@ -273,6 +366,17 @@ public struct CameraView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
+    }
+
+    private func showCameraToast(_ msg: String) {
+        withAnimation(LiquidTheme.springSnappy) {
+            cameraToast = msg
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            withAnimation(LiquidTheme.springSnappy) {
+                if cameraToast == msg { cameraToast = nil }
+            }
+        }
     }
 
     private var ruleOfThirdsGrid: some View {

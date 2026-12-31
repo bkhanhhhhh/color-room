@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CoreImage
+import Photos
 import UIKit
 import SwiftUI
 
@@ -30,10 +31,20 @@ public final class CameraManager: NSObject, ObservableObject {
     @Published public var isProRAWSupported: Bool = false
     @Published public var flashMode: AVCaptureDevice.FlashMode = .off
     @Published public var exposureBias: Float = 0.0
-    @Published public var activeFilmName: String? = "Kodak Gold 200"
-    @Published public var filmIntensity: Float = 1.0
+    @Published public var zoomFactor: CGFloat = 1.0
+    @Published public var autoSaveToPhotos: Bool = false
+    @Published public var activeFilmName: String? = "Porcelain Blush" {
+        didSet { syncFilmLock() }
+    }
+    @Published public var filmIntensity: Float = 1.0 {
+        didSet { syncFilmLock() }
+    }
     @Published public var isCapturing: Bool = false
     @Published public var lastCapturedPhoto: PhotoItem? = nil
+
+    private let filmLock = NSLock()
+    private var _lockedFilmName: String? = "Porcelain Blush"
+    private var _lockedFilmIntensity: Float = 1.0
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.colorroom.camera.session")
@@ -46,9 +57,24 @@ public final class CameraManager: NSObject, ObservableObject {
     private weak var store: LibraryStore?
     private var lutsDir: URL = FileManager.default.temporaryDirectory
 
+    private func syncFilmLock() {
+        filmLock.lock()
+        _lockedFilmName = activeFilmName
+        _lockedFilmIntensity = filmIntensity
+        filmLock.unlock()
+    }
+
+    private func snapshotFilm() -> (name: String?, intensity: Float) {
+        filmLock.lock()
+        let snap = (_lockedFilmName, _lockedFilmIntensity)
+        filmLock.unlock()
+        return snap
+    }
+
     public func configure(store: LibraryStore) {
         self.store = store
         self.lutsDir = store.lutsDir
+        syncFilmLock()
 
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -125,11 +151,13 @@ public final class CameraManager: NSObject, ObservableObject {
     public func switchLens(_ lens: CameraLensOption) {
         selectedLens = lens
         useFrontCamera = false
+        zoomFactor = 1.0
         reconfigureInput()
     }
 
     public func toggleFrontBack() {
         useFrontCamera.toggle()
+        zoomFactor = 1.0
         reconfigureInput()
     }
 
@@ -141,6 +169,47 @@ public final class CameraManager: NSObject, ObservableObject {
             try? dev.lockForConfiguration()
             dev.setExposureTargetBias(clamped, completionHandler: nil)
             dev.unlockForConfiguration()
+        }
+    }
+
+    public func setZoom(_ factor: CGFloat) {
+        sessionQueue.async { [weak self] in
+            guard let self, let dev = self.currentDevice else { return }
+            let maxZoom = min(6.0, dev.activeFormat.videoMaxZoomFactor)
+            let clamped = max(1.0, min(maxZoom, factor))
+            try? dev.lockForConfiguration()
+            dev.videoZoomFactor = clamped
+            dev.unlockForConfiguration()
+            DispatchQueue.main.async { self.zoomFactor = clamped }
+        }
+    }
+
+    /// Tap-to-Focus & Auto-Expose at normalized portrait screen coordinates [0...1]
+    public func focusAndExpose(at normalizedPortraitPoint: CGPoint) {
+        let isFront = useFrontCamera
+        // Convert portrait view (x, y) to landscape camera sensor coordinates
+        let sensorPoint = CGPoint(
+            x: max(0, min(1, normalizedPortraitPoint.y)),
+            y: max(0, min(1, isFront ? normalizedPortraitPoint.x : (1.0 - normalizedPortraitPoint.x)))
+        )
+
+        sessionQueue.async { [weak self] in
+            guard let dev = self?.currentDevice else { return }
+            do {
+                try dev.lockForConfiguration()
+                if dev.isFocusPointOfInterestSupported && dev.isFocusModeSupported(.autoFocus) {
+                    dev.focusPointOfInterest = sensorPoint
+                    dev.focusMode = .autoFocus
+                }
+                if dev.isExposurePointOfInterestSupported && dev.isExposureModeSupported(.autoExpose) {
+                    dev.exposurePointOfInterest = sensorPoint
+                    dev.exposureMode = .autoExpose
+                }
+                dev.isSubjectAreaChangeMonitoringEnabled = true
+                dev.unlockForConfiguration()
+            } catch {
+                // Ignore focus lock errors
+            }
         }
     }
 
@@ -189,9 +258,17 @@ public final class CameraManager: NSObject, ObservableObject {
 
         let wantRAW = captureRAW
         let flash = flashMode
+        let front = useFrontCamera
 
         sessionQueue.async { [weak self] in
             guard let self else { return }
+
+            // Ensure captured photo orientation & front-camera mirroring match the viewfinder
+            if let conn = self.photoOutput.connection(with: .video) {
+                if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
+                if conn.isVideoMirroringSupported { conn.isVideoMirrored = front }
+            }
+
             let settings: AVCapturePhotoSettings
             if wantRAW,
                self.photoOutput.isAppleProRAWEnabled,
@@ -223,7 +300,6 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         defer { isProcessingFrame = false }
 
         var ci = CIImage(cvPixelBuffer: pixelBuffer)
-        // Downsample live viewfinder to ~720px for silky 30-60fps GPU rendering
         let longest = max(ci.extent.width, ci.extent.height)
         if longest > 720 {
             let s = 720.0 / longest
@@ -231,9 +307,10 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         }
 
         guard let srcTex = pipe.makeTexture(from: ci) else { return }
+        let filmSnap = snapshotFilm()
         var liveRecipe = EditRecipe()
-        liveRecipe.filmSimulationName = activeFilmName
-        liveRecipe.filmIntensity = filmIntensity
+        liveRecipe.filmSimulationName = filmSnap.name
+        liveRecipe.filmIntensity = filmSnap.intensity
 
         guard let outTex = pipe.render(sourceTexture: srcTex, recipe: liveRecipe, lutsDirectory: lutsDir),
               let cg = pipe.makeCGImage(from: outTex, crop: CropSettings()) else {
@@ -247,7 +324,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 }
 
-// MARK: - Photo Capture Delegate (Saves RAW/JPG + Film Recipe directly to Library)
+// MARK: - Photo Capture Delegate (Saves RAW/JPG + Film Recipe directly to Library & optionally Apple Photos)
 extension CameraManager: AVCapturePhotoCaptureDelegate {
     public func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         defer {
@@ -258,20 +335,42 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let isRaw = photo.isRawPhoto
         let ext = isRaw ? "dng" : "jpg"
         let name = "CR_\(Int(Date().timeIntervalSince1970)).\(ext)"
-        let film = activeFilmName
-        let intensity = filmIntensity
+        let filmSnap = snapshotFilm()
 
         Task { @MainActor [weak self] in
             guard let self, let store = self.store else { return }
+            let shouldAutoSave = self.autoSaveToPhotos
             if let imported = store.importPhotoData(data, originalName: name) {
                 var r = imported.recipe
-                r.filmSimulationName = film
-                r.filmIntensity = intensity
+                r.filmSimulationName = filmSnap.name
+                r.filmIntensity = filmSnap.intensity
                 store.updateRecipe(r, for: imported.id)
                 var updated = imported
                 updated.recipe = r
                 self.lastCapturedPhoto = updated
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+
+                if shouldAutoSave {
+                    let photoURL = store.photoURL(for: updated)
+                    let lutsDirectory = store.lutsDir
+                    let finalRecipe = r
+                    Task.detached(priority: .utility) {
+                        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+                        guard status == .authorized || status == .limited,
+                              let pipe = ColorPipeline(),
+                              let fullCI = RAWLoader.loadCIImage(from: photoURL, rawSettings: finalRecipe.raw, maxDimension: nil),
+                              let srcTex = pipe.makeTexture(from: fullCI),
+                              let outTex = pipe.render(sourceTexture: srcTex, recipe: finalRecipe, lutsDirectory: lutsDirectory),
+                              let cg = pipe.makeCGImage(from: outTex, crop: finalRecipe.crop),
+                              let outData = RAWLoader.exportImage(cgImage: cg, originalURL: photoURL, format: .jpeg, quality: 0.94, preserveEXIF: true) else {
+                            return
+                        }
+                        try? await PHPhotoLibrary.shared().performChanges {
+                            let req = PHAssetCreationRequest.forAsset()
+                            req.addResource(with: .photo, data: outData, options: nil)
+                        }
+                    }
+                }
             }
         }
     }

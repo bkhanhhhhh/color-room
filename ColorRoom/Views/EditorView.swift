@@ -94,6 +94,8 @@ public struct EditorView: View {
     // Zoom & Pan
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastZoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var lastPanOffset: CGSize = .zero
 
     public init(photo: PhotoItem) {
         self.photo = photo
@@ -379,30 +381,53 @@ public struct EditorView: View {
                         }
                     }
                     .scaleEffect(zoomScale)
+                    .offset(panOffset)
                     .gesture(
                         MagnificationGesture()
                             .onChanged { val in
-                                zoomScale = max(1.0, min(5.0, lastZoomScale * val))
+                                let next = max(1.0, min(6.0, lastZoomScale * val))
+                                zoomScale = next
+                                if next <= 1.02 {
+                                    panOffset = .zero
+                                    lastPanOffset = .zero
+                                }
                             }
                             .onEnded { _ in
                                 withAnimation(LiquidTheme.springSnappy) {
                                     lastZoomScale = zoomScale
+                                    if zoomScale <= 1.02 {
+                                        zoomScale = 1.0
+                                        lastZoomScale = 1.0
+                                        panOffset = .zero
+                                        lastPanOffset = .zero
+                                    }
                                 }
                             }
                     )
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { val in
-                                guard isBrushRemovalActive else { return }
-                                let nx = Float(max(0, min(1, val.location.x / max(1, fitSize.width))))
-                                let ny = Float(max(0, min(1, val.location.y / max(1, fitSize.height))))
-                                activeStrokePoints.append(NormalizedPoint(x: nx, y: ny))
+                                if isBrushRemovalActive {
+                                    let nx = Float(max(0, min(1, val.location.x / max(1, fitSize.width))))
+                                    let ny = Float(max(0, min(1, val.location.y / max(1, fitSize.height))))
+                                    activeStrokePoints.append(NormalizedPoint(x: nx, y: ny))
+                                } else if !isSplitCompare && zoomScale > 1.02 {
+                                    let maxX = max(0, (fitSize.width * zoomScale - geo.size.width) / 2.0 + 40)
+                                    let maxY = max(0, (fitSize.height * zoomScale - geo.size.height) / 2.0 + 40)
+                                    let nextW = max(-maxX, min(maxX, lastPanOffset.width + val.translation.width))
+                                    let nextH = max(-maxY, min(maxY, lastPanOffset.height + val.translation.height))
+                                    panOffset = CGSize(width: nextW, height: nextH)
+                                }
                             }
                             .onEnded { _ in
-                                guard isBrushRemovalActive, !activeStrokePoints.isEmpty else { return }
-                                pushUndo()
-                                recipe.healStrokes.append(HealStroke(points: activeStrokePoints, radius: brushRadius))
-                                activeStrokePoints = []
+                                if isBrushRemovalActive {
+                                    guard !activeStrokePoints.isEmpty else { return }
+                                    pushUndo()
+                                    recipe.healStrokes.append(HealStroke(points: activeStrokePoints, radius: brushRadius))
+                                    activeStrokePoints = []
+                                } else if !isSplitCompare && zoomScale > 1.02 {
+                                    lastPanOffset = panOffset
+                                }
                             }
                     )
                     .onLongPressGesture(minimumDuration: 0.14, maximumDistance: 24, pressing: { pressing in
@@ -418,8 +443,17 @@ public struct EditorView: View {
                     }, perform: {})
                     .onTapGesture(count: 2) {
                         withAnimation(LiquidTheme.springSnappy) {
-                            zoomScale = 1.0
-                            lastZoomScale = 1.0
+                            if zoomScale > 1.05 {
+                                zoomScale = 1.0
+                                lastZoomScale = 1.0
+                                panOffset = .zero
+                                lastPanOffset = .zero
+                            } else {
+                                zoomScale = 2.5
+                                lastZoomScale = 2.5
+                                panOffset = .zero
+                                lastPanOffset = .zero
+                            }
                         }
                     }
                 } else {
@@ -482,6 +516,7 @@ public struct EditorView: View {
                 }
             }
         }
+        .clipped()
     }
 
     // MARK: - 3. Floating Liquid Glass Inspector Panel

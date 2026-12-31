@@ -358,9 +358,24 @@ public struct LibraryView: View {
                 }
 
                 guard let fullCI = RAWLoader.loadCIImage(from: url, rawSettings: item.recipe.raw, maxDimension: nil),
-                      let srcTex = pipe.makeTexture(from: fullCI),
-                      let outTex = pipe.render(sourceTexture: srcTex, recipe: item.recipe, lutsDirectory: lutsDir),
-                      let rawCG = pipe.makeCGImage(from: outTex, crop: item.recipe.crop) else {
+                      let srcTex = pipe.makeTexture(from: fullCI) else {
+                    continue
+                }
+                let healTex = item.recipe.healStrokes.isEmpty
+                    ? nil
+                    : AIEngine.rasterizeHealMask(
+                        strokes: item.recipe.healStrokes,
+                        width: srcTex.width,
+                        height: srcTex.height,
+                        pipeline: pipe
+                    )
+                guard let outTex = pipe.render(
+                    sourceTexture: srcTex,
+                    recipe: item.recipe,
+                    inpaintMaskTexture: healTex,
+                    lutsDirectory: lutsDir
+                ),
+                let rawCG = pipe.makeCGImage(from: outTex, crop: item.recipe.crop) else {
                     continue
                 }
                 let finalCG = FrameRenderer.apply(to: rawCG, frame: item.recipe.frame, metadata: item.metadata)
