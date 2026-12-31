@@ -269,7 +269,7 @@ public struct VideoEditorView: View {
 
     public var body: some View {
         ZStack {
-            LiquidTheme.bgDeep.ignoresSafeArea()
+            LiquidTheme.oledBlack.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
