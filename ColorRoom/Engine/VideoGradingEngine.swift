@@ -385,7 +385,7 @@ public final class VideoGradingEngine {
         reader.timeRange = timeRange
 
         let readerVideoSettings: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelBufferPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferMetalCompatibilityKey as String: true
         ]
         let videoOutput = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: readerVideoSettings)
@@ -413,7 +413,7 @@ public final class VideoGradingEngine {
         videoInput.transform = preferredTransform
 
         let poolAttrs: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelBufferPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: srcW,
             kCVPixelBufferHeightKey as String: srcH,
             kCVPixelBufferMetalCompatibilityKey as String: true
