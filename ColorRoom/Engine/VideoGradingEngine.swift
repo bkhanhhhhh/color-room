@@ -78,6 +78,25 @@ public enum VideoGradingError: LocalizedError {
 }
 
 public final class VideoGradingEngine {
+    /// Instant zero-copy AVAsset resolution directly from Apple Photos (no 500MB file copy!).
+    public static func resolveAVAsset(forPHAssetID localIdentifier: String) async -> AVAsset? {
+        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let phAsset = fetch.firstObject else { return nil }
+        let opts = PHVideoRequestOptions()
+        opts.version = .current
+        opts.deliveryMode = .highQualityFormat
+        opts.isNetworkAccessAllowed = true
+
+        return await withCheckedContinuation { continuation in
+            var resumed = false
+            PHImageManager.default().requestAVAsset(forVideo: phAsset, options: opts) { avAsset, _, _ in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: avAsset)
+            }
+        }
+    }
+
     public static func loadDuration(of asset: AVAsset) async -> Double {
         if let dur = try? await asset.load(.duration) {
             let secs = CMTimeGetSeconds(dur)
@@ -123,8 +142,7 @@ public final class VideoGradingEngine {
             : src.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y))
 
         var finalCI: CIImage
-        if let srcTex = pipeline.makeTexture(from: normalizedSrc),
-           let outTex = pipeline.render(sourceTexture: srcTex, recipe: recipe, lutsDirectory: lutsDirectory),
+        if let outTex = pipeline.renderVideoFrame(ciImage: normalizedSrc, recipe: recipe, lutsDirectory: lutsDirectory),
            var ci = CIImage(mtlTexture: outTex, options: [.colorSpace: srgbSpace]) {
             if origin != .zero {
                 ci = ci.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))

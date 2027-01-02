@@ -3,6 +3,7 @@ import AVFoundation
 import CoreImage
 import CoreTransferable
 import Metal
+import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
@@ -89,7 +90,7 @@ public struct VideoStudioTabView: View {
             .navigationTitle("Video")
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    PhotosPicker(selection: $pickerItem, matching: .videos) {
+                    PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
                         Image(systemName: "video.badge.plus")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
@@ -119,10 +120,30 @@ public struct VideoStudioTabView: View {
                             pickerItem = nil
                         }
                     }
+
+                    // FAST PATH: Zero-copy direct PHAsset import (~0.05s, no 500MB file copy!)
+                    if let localID = newItem.itemIdentifier {
+                        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                        if status == .authorized || status == .limited {
+                            if let fastItem = await MainActor.run(body: {
+                                store.importVideoFromPhotos(localIdentifier: localID)
+                            }) {
+                                await MainActor.run {
+                                    activeVideo = fastItem
+                                }
+                                return
+                            }
+                        }
+                    }
+
+                    // FALLBACK PATH: Load transferable & instant APFS move (no double-copy)
                     do {
                         if let movie = try await newItem.loadTransferable(type: PickedMovieFile.self) {
-                            let imported = await store.importVideoURL(movie.url, originalName: "Video_\(Int(Date().timeIntervalSince1970)).mov")
-                            try? FileManager.default.removeItem(at: movie.url)
+                            let imported = await store.importVideoURL(
+                                movie.url,
+                                originalName: "Video_\(Int(Date().timeIntervalSince1970)).mov",
+                                moveInsteadOfCopy: true
+                            )
                             await MainActor.run {
                                 if let imported {
                                     activeVideo = imported
@@ -302,7 +323,7 @@ public struct VideoStudioTabView: View {
                 .liquidGlassCapsule()
             } else {
                 HStack(spacing: 12) {
-                    PhotosPicker(selection: $pickerItem, matching: .videos) {
+                    PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
                         Label("Chọn Video", systemImage: "video.badge.plus")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(.white)
@@ -380,7 +401,7 @@ public struct VideoEditorView: View {
     public let videoItem: VideoItem
 
     @State private var player: AVPlayer = AVPlayer()
-    @State private var asset: AVURLAsset? = nil
+    @State private var asset: AVAsset? = nil
     @State private var gradeState = VideoGradeState()
     @State private var timeObserver: Any? = nil
     @State private var pausedPreviewImage: UIImage? = nil
@@ -889,40 +910,31 @@ public struct VideoEditorView: View {
 
     // MARK: - Player Lifecycle & Grading Sync
     private func setupPlayer() {
-        let resolvedURL = store.videoURL(for: videoItem)
-        let urlAsset = AVURLAsset(url: resolvedURL)
-        self.asset = urlAsset
         self.previewPipeline = ColorPipeline()
-        let item = AVPlayerItem(asset: urlAsset)
-
         gradeState.update(recipe: recipe, isComparingBefore: isComparingBefore, cinemaLetterbox: cinemaLetterbox)
-        if let comp = VideoGradingEngine.makeVideoComposition(
-            for: urlAsset,
-            state: gradeState,
-            lutsDirectory: store.lutsDir
-        ) {
-            item.videoComposition = comp
-        }
-
-        player.replaceCurrentItem(with: item)
-        player.isMuted = muteAudio
-
-        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
-        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
-            let sec = CMTimeGetSeconds(time)
-            if sec.isFinite {
-                currentTime = sec
-                let endBound = Double(trimEnd)
-                if isPlaying && endBound > 0.2 && sec >= endBound {
-                    let startCM = CMTime(seconds: Double(trimStart), preferredTimescale: 600)
-                    player.seek(to: startCM, toleranceBefore: .zero, toleranceAfter: .zero)
-                }
-            }
-        }
 
         Task {
-            let dur = await VideoGradingEngine.loadDuration(of: urlAsset)
+            guard let resolvedAsset = await store.resolveVideoAsset(for: videoItem) else {
+                await MainActor.run {
+                    showToast("Không tìm thấy file video gốc trong Photos.")
+                }
+                return
+            }
+
+            let dur = await VideoGradingEngine.loadDuration(of: resolvedAsset)
+            let comp = VideoGradingEngine.makeVideoComposition(
+                for: resolvedAsset,
+                state: gradeState,
+                lutsDirectory: store.lutsDir
+            )
+
             await MainActor.run {
+                self.asset = resolvedAsset
+                let item = AVPlayerItem(asset: resolvedAsset)
+                if let comp { item.videoComposition = comp }
+                player.replaceCurrentItem(with: item)
+                player.isMuted = muteAudio
+
                 let validDur = max(0.2, dur)
                 duration = validDur
                 if trimEnd <= 0.1 || Double(trimEnd) > validDur {
@@ -932,14 +944,28 @@ public struct VideoEditorView: View {
                     let startCM = CMTime(seconds: Double(trimStart), preferredTimescale: 600)
                     player.seek(to: startCM, toleranceBefore: .zero, toleranceAfter: .zero)
                 }
+
+                let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
+                timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+                    let sec = CMTimeGetSeconds(time)
+                    if sec.isFinite {
+                        currentTime = sec
+                        let endBound = Double(trimEnd)
+                        if isPlaying && endBound > 0.2 && sec >= endBound {
+                            let startCM = CMTime(seconds: Double(trimStart), preferredTimescale: 600)
+                            player.seek(to: startCM, toleranceBefore: .zero, toleranceAfter: .zero)
+                        }
+                    }
+                }
             }
-            if let thumb = await VideoGradingEngine.generatePreviewThumbnail(from: urlAsset, maxDimension: 1280) {
+
+            if let thumb = await VideoGradingEngine.generatePreviewThumbnail(from: resolvedAsset, maxDimension: 1280) {
                 if gradeState.getLastRawFrame() == nil, let cg = thumb.cgImage {
                     gradeState.setLastRawFrame(CIImage(cgImage: cg))
                 }
                 await MainActor.run {
                     originalThumb = thumb
-                    refreshPausedPreview()
+                    refreshPausedPreview(highRes: true)
                 }
                 generateFilmThumbnails(from: thumb)
             }

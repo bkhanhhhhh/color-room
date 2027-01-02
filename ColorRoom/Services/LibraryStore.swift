@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CoreImage
+import Photos
 import UIKit
 import SwiftUI
 
@@ -226,9 +227,30 @@ public final class LibraryStore: ObservableObject {
         }
     }
 
-    // MARK: - Video Project Library (Auto-Save)
+    // MARK: - Video Project Library (Zero-Copy Photos + Auto-Save)
     @discardableResult
-    public func importVideoURL(_ sourceURL: URL, originalName: String? = nil) async -> VideoItem? {
+    public func importVideoFromPhotos(localIdentifier: String) -> VideoItem? {
+        // Reuse existing project if user picked the same Photos video again
+        if let existing = videos.first(where: { $0.phAssetLocalIdentifier == localIdentifier }) {
+            return existing
+        }
+        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let phAsset = fetch.firstObject else { return nil }
+        let dur = max(0.2, phAsset.duration)
+        let item = VideoItem(
+            fileName: "",
+            phAssetLocalIdentifier: localIdentifier,
+            originalName: "Photos_\(Int(Date().timeIntervalSince1970)).mov",
+            duration: dur
+        )
+        videos.insert(item, at: 0)
+        saveVideos()
+        loadVideoThumbnailAsync(for: item, forceRefresh: true)
+        return item
+    }
+
+    @discardableResult
+    public func importVideoURL(_ sourceURL: URL, originalName: String? = nil, moveInsteadOfCopy: Bool = false) async -> VideoItem? {
         let ext = sourceURL.pathExtension.isEmpty ? "mov" : sourceURL.pathExtension.lowercased()
         let id = UUID()
         let fileName = "\(id.uuidString).\(ext)"
@@ -236,9 +258,13 @@ public final class LibraryStore: ObservableObject {
 
         do {
             try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.copyItem(at: sourceURL, to: dest)
+            if moveInsteadOfCopy {
+                try FileManager.default.moveItem(at: sourceURL, to: dest)
+            } else {
+                try FileManager.default.copyItem(at: sourceURL, to: dest)
+            }
         } catch {
-            print("Failed to copy video: \(error)")
+            print("Failed to store video: \(error)")
             return nil
         }
 
@@ -248,6 +274,7 @@ public final class LibraryStore: ObservableObject {
         let item = VideoItem(
             id: id,
             fileName: fileName,
+            phAssetLocalIdentifier: nil,
             originalName: displayName,
             duration: max(0.2, dur)
         )
@@ -255,6 +282,18 @@ public final class LibraryStore: ObservableObject {
         saveVideos()
         loadVideoThumbnailAsync(for: item, forceRefresh: true)
         return item
+    }
+
+    public func resolveVideoAsset(for item: VideoItem) async -> AVAsset? {
+        if let localID = item.phAssetLocalIdentifier, !localID.isEmpty {
+            if let phAV = await VideoGradingEngine.resolveAVAsset(forPHAssetID: localID) {
+                return phAV
+            }
+        }
+        guard !item.fileName.isEmpty else { return nil }
+        let url = videoURL(for: item)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return AVURLAsset(url: url)
     }
 
     public func updateVideo(_ updated: VideoItem, refreshThumbnail: Bool = true) {
@@ -269,8 +308,10 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func deleteVideo(_ item: VideoItem) {
-        let url = videoURL(for: item)
-        try? FileManager.default.removeItem(at: url)
+        if !item.fileName.isEmpty {
+            let url = videoURL(for: item)
+            try? FileManager.default.removeItem(at: url)
+        }
         videos.removeAll { $0.id == item.id }
         videoThumbnails.removeValue(forKey: item.id)
         saveVideos()
@@ -278,48 +319,61 @@ public final class LibraryStore: ObservableObject {
 
     public func loadVideoThumbnailAsync(for item: VideoItem, forceRefresh: Bool = false) {
         if !forceRefresh && videoThumbnails[item.id] != nil { return }
-        let url = videoURL(for: item)
         let recipe = item.recipe
         let cinemaLetterbox = item.cinemaLetterbox
         let lutsDirectory = lutsDir
         let itemID = item.id
         let sampleSec = max(0.05, item.trimStart)
+        let localID = item.phAssetLocalIdentifier
+        let localFileURL = item.fileName.isEmpty ? nil : videoURL(for: item)
 
-        thumbQueue.async { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
-            let asset = AVURLAsset(url: url)
-            let gen = AVAssetImageGenerator(asset: asset)
+            let asset: AVAsset?
+            if let localID, !localID.isEmpty {
+                asset = await VideoGradingEngine.resolveAVAsset(forPHAssetID: localID)
+            } else if let url = localFileURL {
+                asset = AVURLAsset(url: url)
+            } else {
+                asset = nil
+            }
+            guard let resolvedAsset = asset else { return }
+
+            let gen = AVAssetImageGenerator(asset: resolvedAsset)
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: 480, height: 480)
             let cmTime = CMTime(seconds: sampleSec, preferredTimescale: 600)
             guard let rawCG = try? gen.copyCGImage(at: cmTime, actualTime: nil) else { return }
 
-            if self.thumbPipeline == nil {
-                self.thumbPipeline = ColorPipeline()
-            }
+            self.thumbQueue.async { [weak self] in
+                guard let self else { return }
+                if self.thumbPipeline == nil {
+                    self.thumbPipeline = ColorPipeline()
+                }
 
-            let outUI: UIImage
-            if let pipe = self.thumbPipeline {
-                let rawCI = CIImage(cgImage: rawCG)
-                let gradedCI = VideoGradingEngine.gradeFrame(
-                    rawCI,
-                    recipe: recipe,
-                    isComparingBefore: false,
-                    cinemaLetterbox: cinemaLetterbox,
-                    lutsDirectory: lutsDirectory,
-                    using: pipe
-                )
-                if let finalCG = pipe.ciContext.createCGImage(gradedCI, from: gradedCI.extent) {
-                    outUI = UIImage(cgImage: finalCG)
+                let outUI: UIImage
+                if let pipe = self.thumbPipeline {
+                    let rawCI = CIImage(cgImage: rawCG)
+                    let gradedCI = VideoGradingEngine.gradeFrame(
+                        rawCI,
+                        recipe: recipe,
+                        isComparingBefore: false,
+                        cinemaLetterbox: cinemaLetterbox,
+                        lutsDirectory: lutsDirectory,
+                        using: pipe
+                    )
+                    if let finalCG = pipe.ciContext.createCGImage(gradedCI, from: gradedCI.extent) {
+                        outUI = UIImage(cgImage: finalCG)
+                    } else {
+                        outUI = UIImage(cgImage: rawCG)
+                    }
                 } else {
                     outUI = UIImage(cgImage: rawCG)
                 }
-            } else {
-                outUI = UIImage(cgImage: rawCG)
-            }
 
-            Task { @MainActor in
-                self.videoThumbnails[itemID] = outUI
+                Task { @MainActor in
+                    self.videoThumbnails[itemID] = outUI
+                }
             }
         }
     }

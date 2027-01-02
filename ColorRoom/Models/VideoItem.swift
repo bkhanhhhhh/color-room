@@ -3,6 +3,7 @@ import Foundation
 public struct VideoItem: Codable, Identifiable, Equatable {
     public var id: UUID
     public var fileName: String
+    public var phAssetLocalIdentifier: String?
     public var originalName: String
     public var duration: Double
     public var createdAt: Date
@@ -17,6 +18,7 @@ public struct VideoItem: Codable, Identifiable, Equatable {
     public init(
         id: UUID = UUID(),
         fileName: String,
+        phAssetLocalIdentifier: String? = nil,
         originalName: String,
         duration: Double,
         createdAt: Date = Date(),
@@ -30,6 +32,7 @@ public struct VideoItem: Codable, Identifiable, Equatable {
     ) {
         self.id = id
         self.fileName = fileName
+        self.phAssetLocalIdentifier = phAssetLocalIdentifier
         self.originalName = originalName
         self.duration = duration
         self.createdAt = createdAt
