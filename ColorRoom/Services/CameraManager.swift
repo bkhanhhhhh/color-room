@@ -1,9 +1,18 @@
 import Foundation
 import AVFoundation
 import CoreImage
+import CoreVideo
+import Metal
 import Photos
 import UIKit
 import SwiftUI
+
+public enum CameraCaptureMode: String, CaseIterable, Identifiable {
+    case photo = "Ảnh"
+    case video = "Video"
+
+    public var id: String { rawValue }
+}
 
 public enum CameraLensOption: String, CaseIterable, Identifiable {
     case ultraWide = "0.5×"
@@ -25,6 +34,7 @@ public final class CameraManager: NSObject, ObservableObject {
     @Published public var previewImage: UIImage? = nil
     @Published public var isRunning: Bool = false
     @Published public var permissionDenied: Bool = false
+    @Published public var captureMode: CameraCaptureMode = .photo
     @Published public var selectedLens: CameraLensOption = .wide
     @Published public var useFrontCamera: Bool = false
     @Published public var captureRAW: Bool = true
@@ -40,7 +50,10 @@ public final class CameraManager: NSObject, ObservableObject {
         didSet { syncFilmLock() }
     }
     @Published public var isCapturing: Bool = false
+    @Published public var isRecordingVideo: Bool = false
+    @Published public var recordingSeconds: Int = 0
     @Published public var lastCapturedPhoto: PhotoItem? = nil
+    @Published public var lastRecordedVideo: VideoItem? = nil
 
     private let filmLock = NSLock()
     private var _lockedFilmName: String? = "Porcelain Blush"
@@ -49,13 +62,29 @@ public final class CameraManager: NSObject, ObservableObject {
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.colorroom.camera.session")
     private let videoQueue = DispatchQueue(label: "com.colorroom.camera.video", qos: .userInteractive)
+    private let audioQueue = DispatchQueue(label: "com.colorroom.camera.audio", qos: .userInitiated)
     private let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
+    private let audioOutput = AVCaptureAudioDataOutput()
+    private var hasAudioInput = false
     private var currentDevice: AVCaptureDevice?
     private let pipeline = ColorPipeline()
+    private let recordPipeline = ColorPipeline()
+    private var recordTextureCache: CVMetalTextureCache?
     private var isProcessingFrame = false
     private weak var store: LibraryStore?
     private var lutsDir: URL = FileManager.default.temporaryDirectory
+
+    // Live Film Video Recording state (guarded by writerLock)
+    private let writerLock = NSLock()
+    private var assetWriter: AVAssetWriter? = nil
+    private var videoWriterInput: AVAssetWriterInput? = nil
+    private var pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor? = nil
+    private var audioWriterInput: AVAssetWriterInput? = nil
+    private var recordingURL: URL? = nil
+    private var recordingSessionStarted: Bool = false
+    private var isAcceptingRecordFrames: Bool = false
+    private var recordingTimer: Timer? = nil
 
     private func syncFilmLock() {
         filmLock.lock()
@@ -76,6 +105,10 @@ public final class CameraManager: NSObject, ObservableObject {
         self.lutsDir = store.lutsDir
         syncFilmLock()
 
+        if let dev = recordPipeline?.device, recordTextureCache == nil {
+            CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, dev, nil, &recordTextureCache)
+        }
+
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             startSession()
@@ -91,6 +124,45 @@ public final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    public func setCaptureMode(_ mode: CameraCaptureMode) {
+        guard !isRecordingVideo else { return }
+        captureMode = mode
+        if mode == .video {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                if granted {
+                    self?.attachAudioIfNeeded()
+                }
+            }
+        }
+        sessionQueue.async { [weak self] in
+            guard let self, !self.session.inputs.isEmpty else { return }
+            self.session.beginConfiguration()
+            let targetPreset: AVCaptureSession.Preset = (mode == .video) ? .hd1920x1080 : .photo
+            if self.session.canSetSessionPreset(targetPreset) {
+                self.session.sessionPreset = targetPreset
+            }
+            self.session.commitConfiguration()
+        }
+    }
+
+    private func attachAudioIfNeeded() {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.hasAudioInput else { return }
+            guard let mic = AVCaptureDevice.default(for: .audio),
+                  let micInput = try? AVCaptureDeviceInput(device: mic) else { return }
+            self.session.beginConfiguration()
+            if self.session.canAddInput(micInput) {
+                self.session.addInput(micInput)
+                self.audioOutput.setSampleBufferDelegate(self, queue: self.audioQueue)
+                if self.session.canAddOutput(self.audioOutput) {
+                    self.session.addOutput(self.audioOutput)
+                    self.hasAudioInput = true
+                }
+            }
+            self.session.commitConfiguration()
+        }
+    }
+
     public func startSession() {
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -103,12 +175,25 @@ public final class CameraManager: NSObject, ObservableObject {
             }
 
             self.session.beginConfiguration()
-            self.session.sessionPreset = .photo
+            self.session.sessionPreset = (self.captureMode == .video) ? .hd1920x1080 : .photo
 
             let device = self.resolveDevice(lens: self.selectedLens, front: self.useFrontCamera)
             if let device, let input = try? AVCaptureDeviceInput(device: device), self.session.canAddInput(input) {
                 self.session.addInput(input)
                 self.currentDevice = device
+            }
+
+            // Attach microphone if already authorized
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+               let mic = AVCaptureDevice.default(for: .audio),
+               let micInput = try? AVCaptureDeviceInput(device: mic),
+               self.session.canAddInput(micInput) {
+                self.session.addInput(micInput)
+                self.audioOutput.setSampleBufferDelegate(self, queue: self.audioQueue)
+                if self.session.canAddOutput(self.audioOutput) {
+                    self.session.addOutput(self.audioOutput)
+                    self.hasAudioInput = true
+                }
             }
 
             self.videoOutput.videoSettings = [
@@ -141,6 +226,9 @@ public final class CameraManager: NSObject, ObservableObject {
     }
 
     public func stopSession() {
+        if isRecordingVideo {
+            stopRecordingVideo()
+        }
         sessionQueue.async { [weak self] in
             guard let self, self.session.isRunning else { return }
             self.session.stopRunning()
@@ -156,6 +244,7 @@ public final class CameraManager: NSObject, ObservableObject {
     }
 
     public func toggleFrontBack() {
+        guard !isRecordingVideo else { return }
         useFrontCamera.toggle()
         zoomFactor = 1.0
         reconfigureInput()
@@ -187,7 +276,6 @@ public final class CameraManager: NSObject, ObservableObject {
     /// Tap-to-Focus & Auto-Expose at normalized portrait screen coordinates [0...1]
     public func focusAndExpose(at normalizedPortraitPoint: CGPoint) {
         let isFront = useFrontCamera
-        // Convert portrait view (x, y) to landscape camera sensor coordinates
         let sensorPoint = CGPoint(
             x: max(0, min(1, normalizedPortraitPoint.y)),
             y: max(0, min(1, isFront ? normalizedPortraitPoint.x : (1.0 - normalizedPortraitPoint.x)))
@@ -207,9 +295,7 @@ public final class CameraManager: NSObject, ObservableObject {
                 }
                 dev.isSubjectAreaChangeMonitoringEnabled = true
                 dev.unlockForConfiguration()
-            } catch {
-                // Ignore focus lock errors
-            }
+            } catch {}
         }
     }
 
@@ -219,7 +305,11 @@ public final class CameraManager: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.session.beginConfiguration()
-            for input in self.session.inputs { self.session.removeInput(input) }
+            for input in self.session.inputs {
+                if let devInput = input as? AVCaptureDeviceInput, devInput.device.hasMediaType(.video) {
+                    self.session.removeInput(input)
+                }
+            }
 
             if let dev = self.resolveDevice(lens: lens, front: front),
                let input = try? AVCaptureDeviceInput(device: dev),
@@ -251,6 +341,19 @@ public final class CameraManager: NSObject, ObservableObject {
         return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
     }
 
+    // MARK: - Shutter Action (Photo or Live Film Video)
+    public func triggerShutter() {
+        if captureMode == .photo {
+            capturePhoto()
+        } else {
+            if isRecordingVideo {
+                stopRecordingVideo()
+            } else {
+                startRecordingVideo()
+            }
+        }
+    }
+
     public func capturePhoto() {
         guard !isCapturing else { return }
         DispatchQueue.main.async { self.isCapturing = true }
@@ -263,7 +366,6 @@ public final class CameraManager: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
 
-            // Ensure captured photo orientation & front-camera mirroring match the viewfinder
             if let conn = self.photoOutput.connection(with: .video) {
                 if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
                 if conn.isVideoMirroringSupported { conn.isVideoMirrored = front }
@@ -287,15 +389,208 @@ public final class CameraManager: NSObject, ObservableObject {
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
     }
+
+    // MARK: - Live Film Video Recording (Real-Time Zero-Copy Metal HEVC)
+    public func startRecordingVideo() {
+        guard !isRecordingVideo else { return }
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CR_Cinema_\(Int(Date().timeIntervalSince1970)).mp4")
+        try? FileManager.default.removeItem(at: outURL)
+
+        writerLock.lock()
+        recordingURL = outURL
+        assetWriter = nil
+        videoWriterInput = nil
+        pixelBufferAdaptor = nil
+        audioWriterInput = nil
+        recordingSessionStarted = false
+        isAcceptingRecordFrames = true
+        writerLock.unlock()
+
+        DispatchQueue.main.async {
+            self.isRecordingVideo = true
+            self.recordingSeconds = 0
+            self.recordingTimer?.invalidate()
+            self.recordingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.recordingSeconds += 1
+            }
+        }
+    }
+
+    public func stopRecordingVideo() {
+        guard isRecordingVideo else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+
+        DispatchQueue.main.async {
+            self.recordingTimer?.invalidate()
+            self.recordingTimer = nil
+            self.isRecordingVideo = false
+        }
+
+        writerLock.lock()
+        isAcceptingRecordFrames = false
+        let writer = assetWriter
+        let vIn = videoWriterInput
+        let aIn = audioWriterInput
+        let url = recordingURL
+        let started = recordingSessionStarted
+        assetWriter = nil
+        videoWriterInput = nil
+        pixelBufferAdaptor = nil
+        audioWriterInput = nil
+        recordingSessionStarted = false
+        writerLock.unlock()
+
+        guard let writer, started, let outURL = url else { return }
+
+        vIn?.markAsFinished()
+        aIn?.markAsFinished()
+
+        writer.finishWriting { [weak self] in
+            guard let self, writer.status == .completed else { return }
+            let shouldSavePhotos = self.autoSaveToPhotos
+            Task { @MainActor in
+                guard let store = self.store else { return }
+                if shouldSavePhotos {
+                    try? await VideoGradingEngine.saveToPhotos(videoURL: outURL)
+                }
+                if let imported = await store.importVideoURL(
+                    outURL,
+                    originalName: outURL.lastPathComponent,
+                    moveInsteadOfCopy: true
+                ) {
+                    self.lastRecordedVideo = imported
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+            }
+        }
+    }
+
+    private func setupWriterIfNeeded(width: Int, height: Int, startTime: CMTime) {
+        guard assetWriter == nil, let url = recordingURL else { return }
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return }
+
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+            ],
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 14_000_000
+            ]
+        ]
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        vIn.expectsMediaDataInRealTime = true
+
+        let poolAttrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: vIn,
+            sourcePixelBufferAttributes: poolAttrs
+        )
+        if writer.canAdd(vIn) {
+            writer.add(vIn)
+        }
+
+        var aIn: AVAssetWriterInput? = nil
+        if hasAudioInput {
+            let audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVNumberOfChannelsKey: 1,
+                AVSampleRateKey: 44100,
+                AVEncoderBitRateKey: 128_000
+            ]
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            input.expectsMediaDataInRealTime = true
+            if writer.canAdd(input) {
+                writer.add(input)
+                aIn = input
+            }
+        }
+
+        if writer.startWriting() {
+            writer.startSession(atSourceTime: startTime)
+            self.assetWriter = writer
+            self.videoWriterInput = vIn
+            self.pixelBufferAdaptor = adaptor
+            self.audioWriterInput = aIn
+            self.recordingSessionStarted = true
+        }
+    }
 }
 
-// MARK: - Live Video Frame Metal Film Preview
-extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
+// MARK: - Live Video Frame Metal Film Preview + Real-Time Film Video Recorder
+extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard !isProcessingFrame,
-              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
-              let pipe = pipeline else { return }
+        // 1. Handle live audio capture during Video recording
+        if output === audioOutput {
+            writerLock.lock()
+            if isAcceptingRecordFrames, recordingSessionStarted,
+               let aIn = audioWriterInput, aIn.isReadyForMoreMediaData {
+                aIn.append(sampleBuffer)
+            }
+            writerLock.unlock()
+            return
+        }
 
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let filmSnap = snapshotFilm()
+
+        var liveRecipe = EditRecipe()
+        liveRecipe.filmSimulationName = filmSnap.name
+        liveRecipe.filmIntensity = filmSnap.intensity
+
+        // 2. Real-time Zero-Copy Metal Grading into Video Writer while recording
+        writerLock.lock()
+        let recordingNow = isAcceptingRecordFrames
+        if recordingNow {
+            let w = CVPixelBufferGetWidth(pixelBuffer)
+            let h = CVPixelBufferGetHeight(pixelBuffer)
+            if assetWriter == nil {
+                setupWriterIfNeeded(width: w, height: h, startTime: pts)
+            }
+            if recordingSessionStarted,
+               let vIn = videoWriterInput, vIn.isReadyForMoreMediaData,
+               let adaptor = pixelBufferAdaptor,
+               let pool = adaptor.pixelBufferPool,
+               let recPipe = recordPipeline,
+               let cache = recordTextureCache {
+                var outPBRef: CVPixelBuffer?
+                if CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &outPBRef) == kCVReturnSuccess,
+                   let outPB = outPBRef {
+                    var inCVTex: CVMetalTexture?
+                    var outCVTex: CVMetalTexture?
+                    let s1 = CVMetalTextureCacheCreateTextureFromImage(
+                        kCFAllocatorDefault, cache, pixelBuffer, nil, .bgra8Unorm, w, h, 0, &inCVTex
+                    )
+                    let s2 = CVMetalTextureCacheCreateTextureFromImage(
+                        kCFAllocatorDefault, cache, outPB, nil, .bgra8Unorm, w, h, 0, &outCVTex
+                    )
+                    if s1 == kCVReturnSuccess, s2 == kCVReturnSuccess,
+                       let inMTL = inCVTex.flatMap({ CVMetalTextureGetTexture($0) }),
+                       let outMTL = outCVTex.flatMap({ CVMetalTextureGetTexture($0) }) {
+                        let prepared = recPipe.prepareVideoGrading(recipe: liveRecipe, lutsDirectory: lutsDir)
+                        _ = recPipe.gradeDirect(inputTexture: inMTL, outputTexture: outMTL, prepared: prepared)
+                        adaptor.append(outPB, withPresentationTime: pts)
+                    }
+                }
+            }
+        }
+        writerLock.unlock()
+
+        // 3. Live Viewfinder Preview (720px smooth GPU display)
+        guard !isProcessingFrame, let pipe = pipeline else { return }
         isProcessingFrame = true
         defer { isProcessingFrame = false }
 
@@ -306,13 +601,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             ci = ci.transformed(by: CGAffineTransform(scaleX: s, y: s))
         }
 
-        guard let srcTex = pipe.makeTexture(from: ci) else { return }
-        let filmSnap = snapshotFilm()
-        var liveRecipe = EditRecipe()
-        liveRecipe.filmSimulationName = filmSnap.name
-        liveRecipe.filmIntensity = filmSnap.intensity
-
-        guard let outTex = pipe.render(sourceTexture: srcTex, recipe: liveRecipe, lutsDirectory: lutsDir),
+        guard let outTex = pipe.renderVideoFrame(ciImage: ci, recipe: liveRecipe, lutsDirectory: lutsDir),
               let cg = pipe.makeCGImage(from: outTex, crop: CropSettings()) else {
             return
         }

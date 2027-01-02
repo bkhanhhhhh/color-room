@@ -442,6 +442,10 @@ public struct VideoEditorView: View {
     @State private var showSavePresetAlert = false
     @State private var newPresetName = ""
     @State private var showLUTImporter = false
+    @State private var showColorMatchSheet = false
+    @State private var showLUTExportSheet = false
+    @State private var undoStack: [EditRecipe] = []
+    @State private var redoStack: [EditRecipe] = []
 
     @State private var isExporting = false
     @State private var exportProgress: Float = 0
@@ -496,6 +500,31 @@ public struct VideoEditorView: View {
         .onChange(of: trimStart) { _ in scheduleDebouncedSave() }
         .onChange(of: trimEnd) { _ in scheduleDebouncedSave() }
         .onChange(of: exportQuality) { _ in scheduleDebouncedSave() }
+        .sheet(isPresented: $showColorMatchSheet) {
+            if let orig = originalThumb {
+                ColorMatchSheetView(
+                    sourceImage: orig,
+                    pipeline: previewPipeline ?? ColorPipeline(),
+                    lutsDir: store.lutsDir
+                ) { matched, presetName in
+                    pushUndo()
+                    recipe = matched
+                    if let name = presetName {
+                        store.addCustomPreset(name: name, recipe: matched)
+                        showToast("Đã khớp màu Video & lưu Preset \(name)!")
+                    } else {
+                        showToast("Đã khớp màu AI cho Video!")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showLUTExportSheet) {
+            LUTExportSheetView(
+                recipe: recipe,
+                defaultTitle: recipe.filmSimulationName ?? "ColorRoom_Cinema",
+                lutsDir: store.lutsDir
+            )
+        }
         .alert("Lưu Preset Màu", isPresented: $showSavePresetAlert) {
             TextField("Tên preset...", text: $newPresetName)
             Button("Lưu") {
@@ -541,7 +570,47 @@ public struct VideoEditorView: View {
 
             Spacer()
 
-            HStack(spacing: 8) {
+            // Floating Glass Action Cluster (Undo / Redo / Reset / AI Color Match / 2.39 / Menu)
+            HStack(spacing: 11) {
+                Button { performUndo() } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(undoStack.isEmpty ? .white.opacity(0.28) : .white)
+                }
+                .disabled(undoStack.isEmpty)
+
+                Button { performRedo() } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(redoStack.isEmpty ? .white.opacity(0.28) : .white)
+                }
+                .disabled(redoStack.isEmpty)
+
+                Button {
+                    pushUndo()
+                    withAnimation(LiquidTheme.springSnappy) {
+                        recipe.reset()
+                        cinemaLetterbox = false
+                    }
+                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                    showToast("Đã khôi phục về màu video gốc")
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(recipe == EditRecipe() && !cinemaLetterbox ? .white.opacity(0.28) : LiquidTheme.crimsonSoft)
+                }
+                .disabled(recipe == EditRecipe() && !cinemaLetterbox)
+
+                Button {
+                    showColorMatchSheet = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(LiquidTheme.crimsonSoft)
+                }
+                .disabled(originalThumb == nil)
+
                 Button {
                     withAnimation(LiquidTheme.springSnappy) {
                         cinemaLetterbox.toggle()
@@ -549,47 +618,59 @@ public struct VideoEditorView: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 } label: {
                     Text("2.39")
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(cinemaLetterbox ? .white : .white.opacity(0.65))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .liquidGlassCapsule(highlighted: cinemaLetterbox)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(cinemaLetterbox ? LiquidTheme.crimsonSoft : .white.opacity(0.75))
                 }
 
-                Button {
-                    muteAudio.toggle()
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } label: {
-                    Image(systemName: muteAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(muteAudio ? LiquidTheme.crimsonSoft : .white)
-                        .frame(width: 34, height: 34)
-                        .liquidGlassCapsule(highlighted: muteAudio)
-                }
-
-                Button {
-                    withAnimation(LiquidTheme.springSnappy) {
-                        recipe.reset()
-                        cinemaLetterbox = false
+                Menu {
+                    Button {
+                        muteAudio.toggle()
+                        showToast(muteAudio ? "Đã tắt âm thanh video" : "Đã bật âm thanh video")
+                    } label: {
+                        Label(muteAudio ? "Bật âm thanh" : "Tắt âm thanh (Mute)", systemImage: muteAudio ? "speaker.wave.2" : "speaker.slash")
                     }
-                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                    Divider()
+                    Button {
+                        store.copiedRecipe = recipe
+                        showToast("Đã sao chép công thức màu")
+                    } label: {
+                        Label("Sao chép công thức màu", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        if let copied = store.copiedRecipe {
+                            pushUndo()
+                            recipe = copied
+                            showToast("Đã dán công thức màu từ Ảnh/Video!")
+                        }
+                    } label: {
+                        Label("Dán công thức màu", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(store.copiedRecipe == nil)
+                    Divider()
+                    Button { showSavePresetAlert = true } label: {
+                        Label("Lưu thành Preset của tôi", systemImage: "star.circle")
+                    }
+                    Button { showLUTExportSheet = true } label: {
+                        Label("Xuất file 3D LUT (.cube)", systemImage: "cube.transparent")
+                    }
                 } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundColor(.white)
-                        .frame(width: 34, height: 34)
-                        .liquidGlassCapsule()
                 }
             }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .liquidGlassCapsule()
 
             Button {
                 runExport()
             } label: {
-                Text("Xuất Video")
+                Text("Xuất")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .frame(height: 36)
                     .liquidGlassCapsule(highlighted: true)
             }
             .buttonStyle(LiquidPressButtonStyle())
@@ -750,25 +831,25 @@ public struct VideoEditorView: View {
                 VStack(spacing: 6) {
                     switch adjustGroup {
                     case .light:
-                        SliderRow(title: "Độ sáng (EV)", value: $recipe.exposure, range: -3...3, format: "%.2f", displayMultiplier: 1)
-                        SliderRow(title: "Tương phản", value: $recipe.contrast, range: -1...1)
-                        SliderRow(title: "Vùng sáng", value: $recipe.highlights, range: -1...1)
-                        SliderRow(title: "Vùng tối", value: $recipe.shadows, range: -1...1)
-                        SliderRow(title: "Điểm trắng", value: $recipe.whites, range: -1...1)
-                        SliderRow(title: "Điểm đen", value: $recipe.blacks, range: -1...1)
+                        SliderRow(title: "Độ sáng (EV)", value: $recipe.exposure, range: -3...3, format: "%.2f", displayMultiplier: 1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Tương phản", value: $recipe.contrast, range: -1...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Vùng sáng", value: $recipe.highlights, range: -1...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Vùng tối", value: $recipe.shadows, range: -1...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Điểm trắng", value: $recipe.whites, range: -1...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Điểm đen", value: $recipe.blacks, range: -1...1, onEditingChanged: trackUndo)
                     case .color:
-                        SliderRow(title: "Nhiệt độ màu", value: $recipe.temperature, range: -1...1, trackStyle: .temperature)
-                        SliderRow(title: "Sắc thái (Tint)", value: $recipe.tint, range: -1...1, trackStyle: .tint)
-                        SliderRow(title: "Độ tươi (Vibrance)", value: $recipe.vibrance, range: -1...1, trackStyle: .vibrance)
-                        SliderRow(title: "Bão hòa (Saturation)", value: $recipe.saturation, range: -1...1, trackStyle: .saturation)
+                        SliderRow(title: "Nhiệt độ màu", value: $recipe.temperature, range: -1...1, trackStyle: .temperature, onEditingChanged: trackUndo)
+                        SliderRow(title: "Sắc thái (Tint)", value: $recipe.tint, range: -1...1, trackStyle: .tint, onEditingChanged: trackUndo)
+                        SliderRow(title: "Độ tươi (Vibrance)", value: $recipe.vibrance, range: -1...1, trackStyle: .vibrance, onEditingChanged: trackUndo)
+                        SliderRow(title: "Bão hòa (Saturation)", value: $recipe.saturation, range: -1...1, trackStyle: .saturation, onEditingChanged: trackUndo)
                     case .filmFX:
-                        SliderRow(title: "Quầng đỏ Halation", value: $recipe.halation, range: 0...1, trackStyle: .intensity)
-                        SliderRow(title: "Tỏa sáng Pro-Mist", value: $recipe.bloom, range: 0...1, trackStyle: .intensity)
-                        SliderRow(title: "Hạt phim (Grain)", value: $recipe.grain, range: 0...1)
-                        SliderRow(title: "Phai phim (Fade)", value: $recipe.fade, range: 0...1)
-                        SliderRow(title: "Tối góc (Vignette)", value: $recipe.vignette, range: -1...1)
-                        SliderRow(title: "Độ trong (Clarity)", value: $recipe.clarity, range: -1...1)
-                        SliderRow(title: "Khử mù (Dehaze)", value: $recipe.dehaze, range: -1...1)
+                        SliderRow(title: "Quầng đỏ Halation", value: $recipe.halation, range: 0...1, trackStyle: .intensity, onEditingChanged: trackUndo)
+                        SliderRow(title: "Tỏa sáng Pro-Mist", value: $recipe.bloom, range: 0...1, trackStyle: .intensity, onEditingChanged: trackUndo)
+                        SliderRow(title: "Hạt phim (Grain)", value: $recipe.grain, range: 0...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Phai phim (Fade)", value: $recipe.fade, range: 0...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Tối góc (Vignette)", value: $recipe.vignette, range: -1...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Độ trong (Clarity)", value: $recipe.clarity, range: -1...1, onEditingChanged: trackUndo)
+                        SliderRow(title: "Khử mù (Dehaze)", value: $recipe.dehaze, range: -1...1, onEditingChanged: trackUndo)
                     }
                 }
                 .padding(.bottom, 6)
@@ -1155,6 +1236,31 @@ public struct VideoEditorView: View {
         guard sec.isFinite && sec >= 0 else { return "0:00" }
         let total = Int(sec)
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    // MARK: - Undo / Redo
+    private func trackUndo(_ isEditing: Bool) {
+        if isEditing { pushUndo() }
+    }
+
+    private func pushUndo() {
+        if undoStack.last != recipe {
+            undoStack.append(recipe)
+            if undoStack.count > 25 { undoStack.removeFirst() }
+            redoStack.removeAll()
+        }
+    }
+
+    private func performUndo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(recipe)
+        withAnimation(LiquidTheme.springSnappy) { recipe = prev }
+    }
+
+    private func performRedo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(recipe)
+        withAnimation(LiquidTheme.springSnappy) { recipe = next }
     }
 }
 

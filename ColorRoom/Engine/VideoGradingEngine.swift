@@ -404,6 +404,11 @@ public final class VideoGradingEngine {
             AVVideoCodecKey: AVVideoCodecType.hevc,
             AVVideoWidthKey: encodeW,
             AVVideoHeightKey: encodeH,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+            ],
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: targetBitrate
             ]

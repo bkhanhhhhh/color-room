@@ -9,6 +9,7 @@ public struct CameraView: View {
     @State private var showExposureSlider = false
     @State private var shutterFlash = false
     @State private var openCapturedPhoto: PhotoItem? = nil
+    @State private var openRecordedVideo: VideoItem? = nil
 
     // Tap-to-Focus & Pinch-to-Zoom state
     @State private var focusPoint: CGPoint? = nil
@@ -115,6 +116,22 @@ public struct CameraView: View {
                 VStack {
                     topCameraBar
 
+                    if camera.isRecordingVideo {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 8, height: 8)
+                            Text(String(format: "%02d:%02d", camera.recordingSeconds / 60, camera.recordingSeconds % 60))
+                                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                .foregroundColor(.white)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .liquidGlassCapsule(highlighted: true)
+                        .padding(.top, 6)
+                        .transition(.scale.combined(with: .opacity))
+                    }
+
                     if let toast = cameraToast {
                         Text(toast)
                             .font(.system(size: 11.5, weight: .semibold))
@@ -203,18 +220,51 @@ public struct CameraView: View {
                         }
                         .padding(.horizontal, 14)
                     }
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 10)
+
+                    // Photo | Video Mode Switcher
+                    HStack(spacing: 6) {
+                        ForEach(CameraCaptureMode.allCases) { mode in
+                            let active = camera.captureMode == mode
+                            Button {
+                                withAnimation(LiquidTheme.springSnappy) {
+                                    camera.setCaptureMode(mode)
+                                }
+                                UISelectionFeedbackGenerator().selectionChanged()
+                            } label: {
+                                Text(mode.rawValue.uppercased())
+                                    .font(.system(size: 11, weight: active ? .bold : .medium))
+                                    .tracking(0.8)
+                                    .foregroundColor(active ? .white : .white.opacity(0.55))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 5)
+                                    .liquidGlassCapsule(highlighted: active)
+                            }
+                            .disabled(camera.isRecordingVideo)
+                        }
+                    }
+                    .padding(.bottom, 10)
 
                     // Bottom Shutter Control Bar
                     HStack {
-                        // Last captured photo thumbnail -> tap to edit immediately!
+                        // Last captured photo or recorded video thumbnail -> tap to open immediately!
                         Button {
-                            if let last = camera.lastCapturedPhoto {
+                            if camera.captureMode == .video, let lastVid = camera.lastRecordedVideo {
+                                openRecordedVideo = lastVid
+                            } else if let last = camera.lastCapturedPhoto {
                                 openCapturedPhoto = last
                             }
                         } label: {
                             ZStack {
-                                if let last = camera.lastCapturedPhoto, let thumb = store.thumbnails[last.id] {
+                                if camera.captureMode == .video,
+                                   let lastVid = camera.lastRecordedVideo,
+                                   let thumb = store.videoThumbnails[lastVid.id] {
+                                    Image(uiImage: thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 50, height: 50)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                } else if let last = camera.lastCapturedPhoto, let thumb = store.thumbnails[last.id] {
                                     Image(uiImage: thumb)
                                         .resizable()
                                         .scaledToFill()
@@ -225,7 +275,7 @@ public struct CameraView: View {
                                         .fill(.ultraThinMaterial)
                                         .frame(width: 50, height: 50)
                                         .overlay(
-                                            Image(systemName: "photo")
+                                            Image(systemName: camera.captureMode == .video ? "film" : "photo")
                                                 .foregroundColor(.white.opacity(0.5))
                                         )
                                 }
@@ -238,29 +288,38 @@ public struct CameraView: View {
 
                         Spacer()
 
-                        // Tactile Leica-inspired Crimson Shutter Button
+                        // Tactile Leica-inspired Crimson Shutter / Video Record Button
                         Button {
-                            withAnimation(.easeOut(duration: 0.08)) { shutterFlash = true }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
-                                withAnimation(.easeIn(duration: 0.15)) { shutterFlash = false }
+                            if camera.captureMode == .photo {
+                                withAnimation(.easeOut(duration: 0.08)) { shutterFlash = true }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+                                    withAnimation(.easeIn(duration: 0.15)) { shutterFlash = false }
+                                }
                             }
-                            camera.capturePhoto()
+                            camera.triggerShutter()
                         } label: {
                             ZStack {
                                 Circle()
                                     .stroke(Color.white.opacity(0.9), lineWidth: 3.5)
                                     .frame(width: 74, height: 74)
-                                Circle()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [LiquidTheme.crimsonSoft, LiquidTheme.crimson],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
+                                if camera.isRecordingVideo {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color.red)
+                                        .frame(width: 30, height: 30)
+                                } else {
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [LiquidTheme.crimsonSoft, LiquidTheme.crimson],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
                                         )
-                                    )
-                                    .frame(width: 60, height: 60)
-                                    .scaleEffect(camera.isCapturing ? 0.88 : 1.0)
+                                        .frame(width: 60, height: 60)
+                                        .scaleEffect(camera.isCapturing ? 0.88 : 1.0)
+                                }
                             }
+                            .animation(LiquidTheme.springSnappy, value: camera.isRecordingVideo)
                         }
                         .buttonStyle(LiquidPressButtonStyle())
                         .disabled(camera.isCapturing)
@@ -294,6 +353,10 @@ public struct CameraView: View {
         }
         .fullScreenCover(item: $openCapturedPhoto) { item in
             EditorView(photo: item)
+                .environmentObject(store)
+        }
+        .fullScreenCover(item: $openRecordedVideo) { item in
+            VideoEditorView(videoItem: item)
                 .environmentObject(store)
         }
     }

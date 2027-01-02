@@ -66,6 +66,7 @@ public struct EditorView: View {
     @State private var showEXIFSheet: Bool = false
     @State private var showExportSheet: Bool = false
     @State private var showColorMatchSheet: Bool = false
+    @State private var showLUTExportSheet: Bool = false
     @State private var showSavePresetAlert: Bool = false
     @State private var newPresetName: String = ""
     @State private var showLUTImporter: Bool = false
@@ -204,6 +205,13 @@ public struct EditorView: View {
                 )
             }
         }
+        .sheet(isPresented: $showLUTExportSheet) {
+            LUTExportSheetView(
+                recipe: recipe,
+                defaultTitle: recipe.filmSimulationName ?? (photo.originalName as NSString).deletingPathExtension,
+                lutsDir: store.lutsDir
+            )
+        }
         .sheet(isPresented: $showEXIFSheet) {
             exifSheet
         }
@@ -339,6 +347,9 @@ public struct EditorView: View {
 
                     Button { showSavePresetAlert = true } label: {
                         Label("Lưu thành Preset của tôi", systemImage: "star.circle")
+                    }
+                    Button { showLUTExportSheet = true } label: {
+                        Label("Xuất file 3D LUT (.cube)", systemImage: "cube.transparent")
                     }
                     Button { showEXIFSheet = true } label: {
                         Label("Thông số Camera & EXIF", systemImage: "info.circle")
