@@ -662,6 +662,148 @@ public final class ColorPipeline {
         return outTex
     }
 
+    // MARK: - Pre-baked Uniforms + Zero-Copy Direct CVPixelBuffer Grading (Hardware Export)
+    public struct PreparedVideoGrade {
+        public let uniforms: ColorGradingUniforms
+        public let lutTexture: MTLTexture
+        public let isIdentity: Bool
+    }
+
+    public func prepareVideoGrading(recipe: EditRecipe, lutsDirectory: URL) -> PreparedVideoGrade {
+        let hasColorEdits =
+            recipe.filmSimulationName != nil ||
+            recipe.lutFileName != nil ||
+            abs(recipe.exposure) > 0.0005 || abs(recipe.contrast) > 0.0005 ||
+            abs(recipe.highlights) > 0.0005 || abs(recipe.shadows) > 0.0005 ||
+            abs(recipe.whites) > 0.0005 || abs(recipe.blacks) > 0.0005 ||
+            abs(recipe.temperature) > 0.0005 || abs(recipe.tint) > 0.0005 ||
+            abs(recipe.vibrance) > 0.0005 || abs(recipe.saturation) > 0.0005 ||
+            abs(recipe.clarity) > 0.0005 || recipe.sharpening > 0.0005 ||
+            abs(recipe.dehaze) > 0.0005 || abs(recipe.vignette) > 0.0005 ||
+            recipe.grain > 0.0005 || recipe.fade > 0.0005 ||
+            recipe.halation > 0.0005 || recipe.bloom > 0.0005 ||
+            recipe.hsl.contains(where: { !$0.isIdentity }) ||
+            !isIdentityCurve(recipe.toneCurve) ||
+            recipe.colorGrading.shadows.saturation > 0.001 || abs(recipe.colorGrading.shadows.luminance) > 0.001 ||
+            recipe.colorGrading.midtones.saturation > 0.001 || abs(recipe.colorGrading.midtones.luminance) > 0.001 ||
+            recipe.colorGrading.highlights.saturation > 0.001 || abs(recipe.colorGrading.highlights.luminance) > 0.001
+
+        let effectiveRecipe: EditRecipe
+        if let filmName = recipe.filmSimulationName,
+           let filmPreset = ColorPreset.builtInPresets.first(where: { $0.name == filmName }) {
+            effectiveRecipe = ColorPreset.blend(base: recipe, film: filmPreset.recipe, intensity: recipe.filmIntensity)
+        } else {
+            effectiveRecipe = recipe
+        }
+
+        let curveActive = !isIdentityCurve(effectiveRecipe.toneCurve)
+        if curveActive {
+            updateCurveTexture(from: effectiveRecipe.toneCurve)
+        }
+        let lutTex = loadLUTTexture(fileName: effectiveRecipe.lutFileName, lutsDirectory: lutsDirectory)
+
+        var u = ColorGradingUniforms()
+        u.exposure = effectiveRecipe.exposure
+        u.contrast = effectiveRecipe.contrast
+        u.highlights = effectiveRecipe.highlights
+        u.shadows = effectiveRecipe.shadows
+        u.whites = effectiveRecipe.whites
+        u.blacks = effectiveRecipe.blacks
+        u.temperature = effectiveRecipe.temperature
+        u.tint = effectiveRecipe.tint
+        u.vibrance = effectiveRecipe.vibrance
+        u.saturation = effectiveRecipe.saturation
+        u.clarity = effectiveRecipe.clarity
+        u.sharpening = effectiveRecipe.sharpening
+        u.dehaze = effectiveRecipe.dehaze
+        u.vignette = effectiveRecipe.vignette
+        u.grain = effectiveRecipe.grain
+        u.fade = effectiveRecipe.fade
+        u.lutIntensity = effectiveRecipe.lutIntensity
+        u.hasLUT = lutTex != nil ? 1 : 0
+        u.hasToneCurve = curveActive ? 1 : 0
+        u.grainSeed = 1.0
+
+        withUnsafeMutablePointer(to: &u.hsl) { tuplePtr in
+            let ptr = UnsafeMutableRawPointer(tuplePtr).assumingMemoryBound(to: SIMD4<Float>.self)
+            for i in 0..<min(8, effectiveRecipe.hsl.count) {
+                let adj = effectiveRecipe.hsl[i]
+                ptr[i] = SIMD4<Float>(adj.hue, adj.saturation, adj.luminance, 0)
+            }
+        }
+
+        let sTint = effectiveRecipe.colorGrading.shadows.rgbTint
+        let mTint = effectiveRecipe.colorGrading.midtones.rgbTint
+        let hTint = effectiveRecipe.colorGrading.highlights.rgbTint
+        u.cgShadows = SIMD4<Float>(sTint.x, sTint.y, sTint.z, effectiveRecipe.colorGrading.shadows.luminance)
+        u.cgMidtones = SIMD4<Float>(mTint.x, mTint.y, mTint.z, effectiveRecipe.colorGrading.midtones.luminance)
+        u.cgHighlights = SIMD4<Float>(hTint.x, hTint.y, hTint.z, effectiveRecipe.colorGrading.highlights.luminance)
+        u.cgBalance = effectiveRecipe.colorGrading.balance
+        u.halation = effectiveRecipe.halation
+        u.bloom = effectiveRecipe.bloom
+
+        return PreparedVideoGrade(
+            uniforms: u,
+            lutTexture: lutTex ?? dummy3DTexture,
+            isIdentity: !hasColorEdits
+        )
+    }
+
+    public func gradeDirect(
+        inputTexture: MTLTexture,
+        outputTexture: MTLTexture,
+        prepared: PreparedVideoGrade
+    ) -> Bool {
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else { return false }
+
+        if prepared.isIdentity {
+            if let blit = cmdBuf.makeBlitCommandEncoder() {
+                let copyW = min(inputTexture.width, outputTexture.width)
+                let copyH = min(inputTexture.height, outputTexture.height)
+                blit.copy(
+                    from: inputTexture,
+                    sourceSlice: 0,
+                    sourceLevel: 0,
+                    sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                    sourceSize: MTLSize(width: copyW, height: copyH, depth: 1),
+                    to: outputTexture,
+                    destinationSlice: 0,
+                    destinationLevel: 0,
+                    destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                )
+                blit.endEncoding()
+            }
+            cmdBuf.commit()
+            cmdBuf.waitUntilCompleted()
+            return true
+        }
+
+        var u = prepared.uniforms
+        let w = outputTexture.width
+        let h = outputTexture.height
+        let tgSize = MTLSize(width: 16, height: 16, depth: 1)
+        let tgCount = MTLSize(
+            width: (w + tgSize.width - 1) / tgSize.width,
+            height: (h + tgSize.height - 1) / tgSize.height,
+            depth: 1
+        )
+
+        if let enc = cmdBuf.makeComputeCommandEncoder() {
+            enc.setComputePipelineState(colorGradingPSO)
+            enc.setTexture(inputTexture, index: 0)
+            enc.setTexture(outputTexture, index: 1)
+            enc.setTexture(curveTexture, index: 2)
+            enc.setTexture(prepared.lutTexture, index: 3)
+            enc.setBytes(&u, length: MemoryLayout<ColorGradingUniforms>.stride, index: 0)
+            enc.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
+            enc.endEncoding()
+        }
+
+        cmdBuf.commit()
+        cmdBuf.waitUntilCompleted()
+        return true
+    }
+
     // MARK: - Convert MTLTexture + Crop/Rotate to CGImage
     public func makeCGImage(from texture: MTLTexture, crop: CropSettings) -> CGImage? {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
